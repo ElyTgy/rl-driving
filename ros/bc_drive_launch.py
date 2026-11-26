@@ -13,10 +13,10 @@ The BC node publishes on /gap_follow_drive because the MS5 arbiter already forwa
 on gap_follow runs with this same safety node, so the car behaves near obstacles as in the data.
 
 The stop node is not started here: it reads Space from the terminal's keyboard, which a launch
-file cannot give it. Run `ros2 run milestone5 stop_node` in a second terminal. After a stop, the
+file cannot give it. Run `ros2 run project_ltd stop_node` in a second terminal. After a stop, the
 arbiter keeps the car stopped until it is relaunched.
 
-Needs the milestone5 package built and sourced.
+Needs the MS5 package (named project_ltd) built and sourced.
 
 Usage (from the repo root, with ROS and the workspace sourced):
     ros2 launch ros/bc_drive_launch.py mode:=car
@@ -53,13 +53,13 @@ def launch_setup(context):
     odom_topic = ODOM_TOPIC[mode]
 
     safety_node = Node(
-        package='milestone5',
+        package='project_ltd',
         executable='safety_node',
         output='screen',
         parameters=[{'odom': odom_topic}],
     )
     drive_arbiter = Node(
-        package='milestone5',
+        package='project_ltd',
         executable='drive_arbiter',
         output='screen',
     )
@@ -69,7 +69,7 @@ def launch_setup(context):
         # Stops the car through /safety_drive after target_laps (it counts laps with the camera,
         # which the sim does not have).
         actions.append(Node(
-            package='milestone5',
+            package='project_ltd',
             executable='lap_count',
             output='screen',
             parameters=[{'target_laps': int(arg('target_laps'))}],
