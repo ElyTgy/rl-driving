@@ -14,7 +14,8 @@ versions and the install command. A matplotlib warning about `Axes3D` is harmles
 `tracks/` makes and checks the simulator maps:
 - `track_tools.py`: drawing walls, finding the centerline, writing the map files.
 - `make_track_variants.py`: variants of the real track for training (and held-out ones for evaluation).
-- `maps/`: the maps (`real_track`, `real_variants/`) and preview images.
+- `make_random_tracks.py`: random tracks with S-bends and other sizes, for generalisation.
+- `maps/`: the maps (`real_track`, `real_variants/`, `random/`) and preview images.
 
 Reading maps (`load_track`, `read_map`) is in `src/rl_driving/rl/tracks.py`, so the env can import it.
 

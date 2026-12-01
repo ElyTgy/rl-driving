@@ -6,6 +6,7 @@ reader are in rl_driving.rl.tracks, which the RL env imports.
 """
 import pathlib
 import sys
+from dataclasses import dataclass
 
 import numpy as np
 from PIL import Image, ImageDraw
@@ -93,16 +94,22 @@ def closed_normals(points):
     return np.c_[-tangent[:, 1], tangent[:, 0]]
 
 
-def turn_radii(points, span=0.3):
-    """Turn radius (m) of a closed curve at each point: the circle through the points `span` metres
-    before and after it (inf on straights). Assumes roughly even spacing, as from resample_closed."""
+def curvature(points, span=0.3):
+    """Signed curvature (1/m) of a closed curve at each point, + = turning LEFT in the listed direction.
+    From the circle through the points `span` metres before and after each point. Assumes roughly even
+    spacing, as from resample_closed."""
     step = np.linalg.norm(np.diff(points, axis=0), axis=1).mean()
     k = max(int(round(span / step)), 1)
     a, b, c = np.roll(points, k, axis=0), points, np.roll(points, -k, axis=0)
     ab, bc, ca = (np.linalg.norm(b - a, axis=1), np.linalg.norm(c - b, axis=1), np.linalg.norm(a - c, axis=1))
-    cross = np.abs((b - a)[:, 0] * (c - a)[:, 1] - (b - a)[:, 1] * (c - a)[:, 0])   # 2 x triangle area
+    cross = (b - a)[:, 0] * (c - a)[:, 1] - (b - a)[:, 1] * (c - a)[:, 0]   # 2 x signed triangle area
+    return 2 * cross / (ab * bc * ca)
+
+
+def turn_radii(points, span=0.3):
+    """Turn radius (m) of a closed curve at each point (inf on straights); see curvature()."""
     with np.errstate(divide='ignore'):
-        return np.where(cross > 1e-12, ab * bc * ca / (2 * cross), np.inf)
+        return 1 / np.abs(curvature(points, span))
 
 
 def width_along(free, grid, centerline):
@@ -130,6 +137,39 @@ def band_track(centerline, widths, resolution, margin=0.5):
     dist, nearest = cKDTree(dense).query(centres)
     free = (dist <= w_dense[nearest] / 2).reshape(grid.height, grid.width)
     return free, grid
+
+
+@dataclass
+class TrackRules:
+    """What a generated track must satisfy to be kept (drivable by the car, a plausible track)."""
+    min_width: float = 1.1          # m, about 3.5 car widths
+    max_width: float = 2.0          # m; wider usually means an island shrank away, leaving an open area
+    min_radius: float = 0.5         # m, tightest centerline turn. The car's own turning radius at full lock
+                                    # is ~0.74 m, so it needs the width to cut the corner; pure pursuit
+                                    # crashed on a 0.45 m track and managed 0.52 m
+    min_outer_radius: float = 1.3   # m, radius + half width at the tightest turn: room on the outside to
+                                    # swing wide. Real track 1.42 m; pure pursuit managed 1.32 m, crashed at 1.24 m
+
+
+def build_band_track(centerline, widths, resolution, rules):
+    """Walls from a centerline + widths (band_track), re-centred, then checked against `rules`.
+
+    Returns (free, grid, centerline, info) or None if the track overlaps itself (not exactly one island)
+    or breaks a rule. info: min/max width, lap length, tightest radius.
+    """
+    free, grid = band_track(centerline, widths, resolution)
+    island, outside, n_islands = split_walls(free)
+    if n_islands != 1:
+        return None
+    new_cl = centerline_between(island, outside, grid, centerline)
+    new_w = width_along(free, grid, new_cl)
+    radii = turn_radii(new_cl)
+    tightest = int(np.argmin(radii))
+    if (new_w.min() < rules.min_width - 2 * resolution or new_w.max() > rules.max_width
+            or radii[tightest] < rules.min_radius or radii[tightest] + new_w[tightest] / 2 < rules.min_outer_radius):
+        return None
+    info = dict(width=(new_w.min(), new_w.max()), length=closed_length(new_cl), radius=radii[tightest])
+    return free, grid, new_cl, info
 
 
 def split_walls(free):
@@ -182,4 +222,32 @@ def write_track(out_dir, name, free, grid, centerline):
                header='x_m,y_m', comments='')
     return out_dir / f'{name}.yaml'
 
+
+def save_previews(made, path, limits=((-7.5, 7.5), (-3, 3))):
+    """All tracks in `made` [(name, free, grid, centerline), ...] in one image, each with its centerline.
+    limits: the same ((xmin, xmax), (ymin, ymax)) for every panel, or None to fit each track."""
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+
+    cols = 5
+    rows = int(np.ceil(len(made) / cols))
+    fig, axes = plt.subplots(rows, cols, figsize=(3.2 * cols, 1.5 * rows))
+    for ax in axes.ravel():
+        ax.axis('off')
+    for ax, (name, free, grid, cl) in zip(axes.ravel(), made):
+        x0, y0 = grid.origin
+        ax.imshow(free, origin='lower', cmap='gray',
+                  extent=[x0, x0 + grid.width * grid.resolution, y0, y0 + grid.height * grid.resolution])
+        loop = np.vstack([cl, cl[:1]])
+        ax.plot(loop[:, 0], loop[:, 1], 'g-', lw=0.5)
+        if limits is not None:
+            ax.set_xlim(*limits[0])
+            ax.set_ylim(*limits[1])
+        ax.set_aspect('equal')
+        ax.set_title(name, fontsize=7)
+    fig.tight_layout()
+    pathlib.Path(path).parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(path, dpi=110)
+    print(f'preview: {path}')
 
