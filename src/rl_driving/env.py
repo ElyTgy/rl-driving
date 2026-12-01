@@ -9,7 +9,8 @@ Observation: make_observation(scan, previous scan, speed, yaw rate), the SAME fu
 Action:      2 numbers in [-1, 1] -> steering and speed with action_to_steer / action_to_speed, the
              same mapping as BC (steering +-0.42 rad, speed 0.5-2.0 m/s).
 Time:        one step = one lidar scan period on the car (DT = 26 ms), simulated as SUBSTEPS physics steps.
-Episodes:    reset picks a map (weighted), a direction and a start pose on the centerline. The episode
+Episodes:    reset picks a map (weighted), a direction and a start pose near the centerline (random sideways
+             offset and heading error, clear of walls and boxes) and a start speed (standstill or moving). The episode
              ends with terminated=True on a collision and truncated=True at the time limit (2 minutes). These are
              different for PPO: after a crash there is no future reward; at the time limit there would
              have been, so the critic's estimate is used instead.
@@ -89,6 +90,9 @@ class DriveConfig:
     episode_seconds: float = 120.0   # time limit (about 6-7 laps of the real track)
     start_lateral: float = 0.15      # m, start up to this far left/right of the centerline
     start_heading: float = 0.15      # rad, start heading up to this far off the track direction
+    start_speed: tuple = (0.0, 0.0)  # m/s, start speed drawn uniformly from this range...
+    start_stopped_prob: float = 1.0  # ...except this share of episodes, which start at standstill (as the car does)
+    start_margin: float = 0.05       # m, a random start pose must keep the body this far from walls and boxes
     steer_delay_steps: int = 0       # steering delay in env steps (domain randomization, step 10)
     aeb: bool = True                 # apply the car's lidar AEB (as on the car with the safety stack on)
     reward: RewardWeights = field(default_factory=RewardWeights)
@@ -113,6 +117,7 @@ class DriveEnv(gym.Env):
         self._sims = {}        # yaml path -> MapData; built on first use
         self.sim = None
         self.body_outline = car_outline()
+        self.start_outline = car_outline(margin=self.cfg.start_margin)
         self.aeb = LidarAEB()
 
     # ------------------------------------------------------------------ gymnasium API
@@ -138,10 +143,8 @@ class DriveEnv(gym.Env):
         p, q = centerline[i], centerline[(i + 1) % len(centerline)]
         yaw = np.arctan2(q[1] - p[1], q[0] - p[0])
         left = np.array([-np.sin(yaw), np.cos(yaw)])
+        yaw += np.pi if self.reverse else 0.0
         noise = options.get('noise', True)
-        lateral = rng.uniform(-1, 1) * self.cfg.start_lateral if noise else 0.0
-        yaw += (np.pi if self.reverse else 0.0) + (rng.uniform(-1, 1) * self.cfg.start_heading if noise else 0.0)
-        x, y = p + lateral * left
 
         # Obstacles: draw this episode's boxes into the map (or restore the empty map).
         if 'obstacles' in options:
@@ -161,15 +164,26 @@ class DriveEnv(gym.Env):
             self.sim.sim.set_map(m.track)
             m.boxes_drawn = False
         self.wall_map = (blocked, m.resolution, m.origin)
+        # Start pose: random sideways offset and heading error, redrawn until the car (plus a margin) is clear of
+        # walls and boxes; exactly on the centerline if no draw fits.
+        x, y = p
+        for _ in range(50 if noise else 0):
+            lat, dyaw = rng.uniform(-1, 1) * self.cfg.start_lateral, rng.uniform(-1, 1) * self.cfg.start_heading
+            if not self._body_hits_wall(*(p + lat * left), yaw + dyaw, self.start_outline):
+                (x, y), yaw = p + lat * left, yaw + dyaw
+                break
+        stopped = not noise or rng.random() < self.cfg.start_stopped_prob
+        v0 = 0.0 if stopped else float(rng.uniform(*self.cfg.start_speed))
         # Where each box is along the lap, as distance ahead of the start in the driving direction: passing it
         # earns the PASS reward (and again one lap later).
         lap = cum_len[-1]
         self.next_pass = np.array([((cum_len[int(np.argmin(np.hypot(*(centerline - b[:2]).T)))] - s0)
                                     * (-1.0 if self.reverse else 1.0)) % lap for b in self.boxes])
 
-        self.sim.reset(options={'poses': np.array([[x, y, yaw]])})
+        # Full state [x, y, steering, speed, yaw, yaw rate, slip], so the car can start already moving.
+        self.sim.reset(options={'states': np.array([[x, y, 0.0, v0, yaw, 0.0, 0.0]])})
 
-        obs, *_ = self.sim.step(np.array([[0.0, 0.0]]))     # settle step: the reset scan is all zeros
+        obs, *_ = self.sim.step(np.array([[0.0, v0]]))      # settle step (the reset scan is all zeros), holding v0
         self.scan, self.speed, self.yaw_rate = self._unpack(obs)
         self.prev_scan = self.scan
         self.s = self._frenet()[0]
@@ -261,11 +275,14 @@ class DriveEnv(gym.Env):
         i = int(np.searchsorted(self.cum_len, self.s % self.lap_length, side='right') - 1) % len(self.half_widths)
         return self.half_widths[i]
 
-    def _body_hits_wall(self):
-        """True if any point of the car's outline is on a blocked pixel (or off the map)."""
-        x, y, yaw = self.sim.sim.state.standard_state[0][[0, 1, 4]]
+    def _body_hits_wall(self, x=None, y=None, yaw=None, outline=None):
+        """True if any point of the car's outline is on a blocked pixel (or off the map). Default: the current
+        pose and the real body; reset passes a candidate start pose and a body grown by a margin."""
+        if x is None:
+            x, y, yaw = self.sim.sim.state.standard_state[0][[0, 1, 4]]
+        outline = self.body_outline if outline is None else outline
         c, s = np.cos(yaw), np.sin(yaw)
-        pts = self.body_outline @ np.array([[c, s], [-s, c]]) + (x, y)      # rotate, then move to the pose
+        pts = outline @ np.array([[c, s], [-s, c]]) + (x, y)      # rotate, then move to the pose
         blocked, resolution, origin = self.wall_map
         col = np.floor((pts[:, 0] - origin[0]) / resolution).astype(int)
         row = np.floor((pts[:, 1] - origin[1]) / resolution).astype(int)
@@ -305,15 +322,16 @@ class MapData:
     boxes_drawn: bool = False    # the simulator currently has boxes drawn in
 
 
-def car_outline(spacing=0.01):
+def car_outline(spacing=0.01, margin=0.0):
     """Points (N, 2) every `spacing` m around the car body, relative to the sim's pose (the centre of mass,
     x forward, y left). Same rectangle as f1tenth_gym's collision body: length x width, centred
-    collision_body_center_x ahead of the rear axle, i.e. -lr + collision_body_center_x from the pose."""
+    collision_body_center_x ahead of the rear axle, i.e. -lr + collision_body_center_x from the pose.
+    margin grows the rectangle by that much on every side."""
     from f1tenth_gym.envs.dynamic_models import get_f1tenth_vehicle_parameters
 
     p = get_f1tenth_vehicle_parameters()
     cx = -p.lr + p.collision_body_center_x
-    back, front, half_w = cx - p.length / 2, cx + p.length / 2, p.width / 2
+    back, front, half_w = cx - p.length / 2 - margin, cx + p.length / 2 + margin, p.width / 2 + margin
     xs = np.arange(back, front + 1e-9, spacing)
     ys = np.arange(-half_w, half_w + 1e-9, spacing)
     return np.r_[np.c_[xs, np.full_like(xs, half_w)], np.c_[xs, np.full_like(xs, -half_w)],

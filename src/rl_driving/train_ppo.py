@@ -55,6 +55,7 @@ from rl_driving.vec_env import BatchedSubprocVecEnv  # noqa: E402
 STEER_DELAYS = [0]   # set from --steer-delay in main (module level so the worker processes get it)
 MAX_SPEED = None     # set from --max-speed in main
 MAPS = 'mix'         # set from --maps in main
+RANDOM_START = False # set from --random-start in main
 MAP_SETS = {'mix': default_train_maps, 'real': real_track_maps}
 
 
@@ -65,7 +66,14 @@ def make_env():
 
 def env_config(delay):
     """The DriveConfig every training env uses (apart from its steering delay)."""
-    return DriveConfig(maps=MAP_SETS[MAPS](), steer_delay_steps=delay, max_speed=MAX_SPEED)
+    cfg = DriveConfig(maps=MAP_SETS[MAPS](), steer_delay_steps=delay, max_speed=MAX_SPEED)
+    if RANDOM_START:
+        # Up to 0.4 m off the centerline and 0.6 rad (34 deg) off the track direction (poses that would put the
+        # car within 5 cm of a wall or box are redrawn); 30% of starts at standstill, as on the car, the rest
+        # moving at 0.3-1.0 m/s.
+        cfg.start_lateral, cfg.start_heading = 0.4, 0.6
+        cfg.start_stopped_prob, cfg.start_speed = 0.3, (0.3, 1.0)
+    return cfg
 
 
 def actor_parameters(policy):
@@ -127,6 +135,8 @@ def main():
                         help='starting actor (.npz): bc_v2 or an earlier run\'s policy_*.npz')
     parser.add_argument('--maps', choices=sorted(MAP_SETS), default='mix',
                         help='mix: real track 30%%, its variants 40%%, random tracks 30%%; real: only the real track')
+    parser.add_argument('--random-start', action='store_true',
+                        help='random start: up to 0.4 m off the centerline, 0.6 rad off its direction, standstill or moving')
     parser.add_argument('--max-speed', type=float, help='cap the commanded speed (m/s) like the car node\'s max_speed')
     parser.add_argument('--steer-delay', default='0', help='steering delay in env steps (26 ms each); a comma list '
                         '(e.g. 0,2,4) gives each env one of them at random')
@@ -152,8 +162,8 @@ def main():
         sys.exit(f'{out_dir} exists; pick another --name')
     os.makedirs(out_dir)
     torch.set_num_threads(2)
-    global STEER_DELAYS, MAX_SPEED, MAPS
-    MAX_SPEED, MAPS = args.max_speed, args.maps
+    global STEER_DELAYS, MAX_SPEED, MAPS, RANDOM_START
+    MAX_SPEED, MAPS, RANDOM_START = args.max_speed, args.maps, args.random_start
     STEER_DELAYS = [int(d) for d in args.steer_delay.split(',')]
     with open(os.path.join(out_dir, 'config.json'), 'w') as f:
         json.dump({'args': vars(args), 'env': dataclasses.asdict(env_config(STEER_DELAYS[0]))}, f,
