@@ -13,8 +13,14 @@ Episodes:    reset picks a map (weighted), a direction and a start pose on the c
              ends with terminated=True on a collision and truncated=True at the time limit (2 minutes). These are
              different for PPO: after a crash there is no future reward; at the time limit there would
              have been, so the critic's estimate is used instead.
-Reward:      0 for now (step 5). info has what it will be built from: progress along the lap in the
-             driving direction, the sideways offset, laps, map and direction.
+AEB:         the car's lidar emergency braking (rl_driving.aeb, a copy of the team's safety_node + drive_arbiter)
+             runs on every scan, as on the car with the safety stack on: stage 1 sets the speed to 0.85 m/s,
+             stage 2 stops the car. The policy's command is replaced, not the observation. info['aeb_stage'].
+             Stuck: stage 2 firing while the car is already stopped can never clear (the command stays (0, 0),
+             so the scan and the speed never change), so the episode ends there, as a failure like a crash
+             (the user's choice: on the car someone has to pick it up).
+Reward:      rl_driving.rl.reward.compute_reward (progress, crash/stuck, AEB, centring, steering changes);
+             its terms are in info['reward_terms'].
 
 f1tenth_gym details handled here (found while building the maps, see CLAUDE.md):
     - max_laps defaults to 1 (the episode would end after one lap): set to None.
@@ -30,8 +36,11 @@ from dataclasses import dataclass, field
 
 import gymnasium as gym
 import numpy as np
+from scipy.ndimage import distance_transform_edt
 
+from ..aeb import LidarAEB, apply_aeb
 from ..preprocess import OBS_DIM, action_to_speed, action_to_steer, make_observation
+from .reward import RewardWeights, compute_reward
 from .tracks import load_track
 
 REPO_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..'))
@@ -45,6 +54,7 @@ LIDAR_RANGE = 30.0
 # lr = 0.171 m ahead of the rear axle. The standard F1TENTH lidar sits 0.275 m ahead of the rear axle
 # (not yet measured on our car), so 0.275 - 0.171 = 0.104 m ahead of the centre of mass.
 LIDAR_X = 0.104
+STOPPED_SPEED = 0.05  # m/s, below this the car counts as stopped (for "stuck behind the AEB")
 
 
 def map_paths(subdir, split):
@@ -71,6 +81,8 @@ class DriveConfig:
     start_lateral: float = 0.15      # m, start up to this far left/right of the centerline
     start_heading: float = 0.15      # rad, start heading up to this far off the track direction
     steer_delay_steps: int = 0       # steering delay in env steps (domain randomization, step 10)
+    aeb: bool = True                 # apply the car's lidar AEB (as on the car with the safety stack on)
+    reward: RewardWeights = field(default_factory=RewardWeights)
 
 
 class DriveEnv(gym.Env):
@@ -87,9 +99,10 @@ class DriveEnv(gym.Env):
         self.observation_space = gym.spaces.Box(-np.inf, np.inf, shape=(OBS_DIM,), dtype=np.float32)
         self.action_space = gym.spaces.Box(-1.0, 1.0, shape=(2,), dtype=np.float32)
         self.max_steps = int(round(self.cfg.episode_seconds / DT))
-        self._sims = {}        # yaml path -> (F110Env, centerline, cumulative length, map); built on first use
+        self._sims = {}        # yaml path -> (F110Env, centerline, cumulative length, walls, half widths); built on first use
         self.sim = None
         self.body_outline = car_outline()
+        self.aeb = LidarAEB()
 
     # ------------------------------------------------------------------ gymnasium API
 
@@ -100,7 +113,8 @@ class DriveEnv(gym.Env):
         options = options or {}
         rng = self.np_random
         path = options.get('map') or self.map_paths[rng.choice(len(self.map_paths), p=self.map_weights)]
-        self.sim, centerline, cum_len, self.wall_map = self._get_sim(path)
+        self.sim, centerline, cum_len, self.wall_map, self.half_widths = self._get_sim(path)
+        self.cum_len = cum_len
         self.map_path = path
         self.reverse = bool(options.get('reverse', rng.random() < self.cfg.reverse_prob))
         self.lap_length = cum_len[-1]
@@ -123,12 +137,20 @@ class DriveEnv(gym.Env):
         self.s = self._frenet()[0]
         self.steps = 0
         self.progress = 0.0                                    # metres along the lap, driving direction
-        return self._observation(), self._info(crashed=False, ds=0.0)
+        self.aeb.reset()
+        self.prev_steer_action = None
+        info = self._info(crashed=False, ds=0.0)
+        info['stuck'] = False
+        return self._observation(), info
 
     def step(self, action):
         action = np.clip(np.asarray(action, dtype=np.float32), -1.0, 1.0)
         steer, speed = float(action_to_steer(action[0])), float(action_to_speed(action[1]))
-        obs, _, _, _, _ = self.sim.step(np.array([[steer, speed]]))
+        # The AEB judges the same scan the policy just acted on (on the car both nodes get each scan),
+        # and the arbiter replaces the policy's command while it fires.
+        aeb_stage = self.aeb.update(self.scan, self.speed) if self.cfg.aeb else 0
+        sent_steer, sent_speed = apply_aeb(aeb_stage, steer, speed)
+        obs, _, _, _, _ = self.sim.step(np.array([[sent_steer, sent_speed]]))
         self.prev_scan = self.scan
         self.scan, self.speed, self.yaw_rate = self._unpack(obs)
         self.steps += 1
@@ -140,11 +162,19 @@ class DriveEnv(gym.Env):
         self.progress += ds
 
         crashed = bool(obs['agent_0']['collision']) or self._body_hits_wall()
-        terminated = crashed
+        # Stuck: the AEB judged this step's scan at (almost) zero speed and stopped the car again.
+        stuck = not crashed and aeb_stage == 2 and abs(self.speed) < STOPPED_SPEED
+        terminated = crashed or stuck
         truncated = not terminated and self.steps >= self.max_steps
-        reward = 0.0                                           # step 5
         info = self._info(crashed=crashed, ds=ds)
-        info['steer'], info['speed_cmd'] = steer, speed
+        info['stuck'] = stuck
+        # Steering change of the policy's own action (not of what the AEB sent), 0 on the first step.
+        steer_change = 0.0 if self.prev_steer_action is None else abs(float(action[0]) - self.prev_steer_action)
+        self.prev_steer_action = float(action[0])
+        reward, info['reward_terms'] = compute_reward(ds, crashed or stuck, aeb_stage, info['ey'],
+                                                      self._half_width(), steer_change, self.cfg.reward)
+        info['steer'], info['speed_cmd'] = steer, speed           # what the policy asked for
+        info['aeb_stage'] = aeb_stage                              # 0 none, 1 slow (0.85 m/s), 2 stop
         return self._observation(), reward, terminated, truncated, info
 
     # ------------------------------------------------------------------ helpers
@@ -177,6 +207,11 @@ class DriveEnv(gym.Env):
             'x': float(st[0]), 'y': float(st[1]), 'yaw': float(st[4]),
         }
 
+    def _half_width(self):
+        """Half the track width at the car's position along the lap (wall clearance of the nearest centerline point)."""
+        i = int(np.searchsorted(self.cum_len, self.s % self.lap_length, side='right') - 1) % len(self.half_widths)
+        return self.half_widths[i]
+
     def _body_hits_wall(self):
         """True if any point of the car's outline is on a blocked pixel (or off the map)."""
         x, y, yaw = self.sim.sim.state.standard_state[0][[0, 1, 4]]
@@ -196,7 +231,13 @@ class DriveEnv(gym.Env):
             seg = np.linalg.norm(np.diff(np.vstack([centerline, centerline[:1]]), axis=0), axis=1)
             cum_len = np.r_[0.0, np.cumsum(seg)]
             wall_map = (track.occupancy_map == 0, track.spec.resolution, track.spec.origin[:2])  # row 0 = bottom
-            self._sims[path] = (make_f110_env(track, self.cfg.steer_delay_steps), centerline, cum_len, wall_map)
+            # Half width along the centerline: distance from each centerline point to the nearest wall.
+            clearance = distance_transform_edt(~wall_map[0]) * track.spec.resolution
+            col = np.clip(((centerline[:, 0] - wall_map[2][0]) / wall_map[1]).astype(int), 0, clearance.shape[1] - 1)
+            row = np.clip(((centerline[:, 1] - wall_map[2][1]) / wall_map[1]).astype(int), 0, clearance.shape[0] - 1)
+            half_widths = clearance[row, col]
+            self._sims[path] = (make_f110_env(track, self.cfg.steer_delay_steps), centerline, cum_len, wall_map,
+                                half_widths)
         return self._sims[path]
 
 

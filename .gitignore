@@ -51,4 +51,5 @@ log/
 rl/tracks/make_real_track.py
 rl/tracks/check_track.py
 rl/check_env.py
+rl/check_reward.py
 IMG_1942.HEIC
