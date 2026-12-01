@@ -63,6 +63,7 @@ CCW_ONLY = False     # set from --ccw-only in main
 LEFT_SHARE = None    # set from --left-share in main
 LEFT_BONUS = None    # set from --left-bonus in main
 STEER_OFFSET = 0.0   # set from --steer-offset in main
+CENTRE = None        # set from --centre in main
 MAP_SETS = {'mix': default_train_maps, 'real': real_track_maps}
 
 
@@ -82,6 +83,8 @@ def env_config(delay):
         cfg.start_lateral, cfg.start_heading = 0.15, np.radians(20)
         cfg.start_stopped_prob, cfg.start_speed = 0.3, (0.3, 1.0)
     cfg.steer_offset = STEER_OFFSET
+    if CENTRE is not None:
+        cfg.reward = dataclasses.replace(cfg.reward, centre=CENTRE)
     if LEFT_BONUS is not None:
         cfg.reward = dataclasses.replace(cfg.reward, passed_left=LEFT_BONUS)
     if LEFT_SHARE is not None:
@@ -163,6 +166,7 @@ def main():
                         'standstill or moving')
     parser.add_argument('--steer-offset', type=float, default=0.0, metavar='RAD',
                         help='each episode the steering is off by a fixed amount drawn from +-RAD (servo centre error)')
+    parser.add_argument('--centre', type=float, help='centring penalty per step at the wall (default 0.02, reward.py)')
     parser.add_argument('--left-bonus', type=float,
                         help='reward for passing a box on the left of the driving direction (default: same as any box, 1.0)')
     parser.add_argument('--left-share', type=float,
@@ -203,8 +207,9 @@ def main():
         sys.exit(f'{out_dir} exists; pick another --name')
     os.makedirs(out_dir)
     torch.set_num_threads(2)
-    global STEER_DELAYS, MAX_SPEED, MAPS, RANDOM_START, LIDAR_NOISE, CCW_ONLY, LEFT_SHARE, LEFT_BONUS, STEER_OFFSET
+    global STEER_DELAYS, MAX_SPEED, MAPS, RANDOM_START, LIDAR_NOISE, CCW_ONLY, LEFT_SHARE, LEFT_BONUS, STEER_OFFSET, CENTRE
     CCW_ONLY, LEFT_SHARE, LEFT_BONUS, STEER_OFFSET = args.ccw_only, args.left_share, args.left_bonus, args.steer_offset
+    CENTRE = args.centre
     MAX_SPEED, MAPS, RANDOM_START, LIDAR_NOISE = args.max_speed, args.maps, args.random_start, args.lidar_noise
     STEER_DELAYS = [int(d) for d in args.steer_delay.split(',')]
     with open(os.path.join(out_dir, 'config.json'), 'w') as f:
