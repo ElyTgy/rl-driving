@@ -120,6 +120,8 @@ class DriveConfig:
     start_speed: tuple = (0.0, 0.0)  # m/s, start speed drawn uniformly from this range...
     start_stopped_prob: float = 1.0  # ...except this share of episodes, which start at standstill (as the car does)
     start_margin: float = 0.05       # m, a random start pose must keep the body this far from walls and boxes
+    start_on_straights: bool = False # start near the middle of one of the two straights (as on the real car)...
+    start_window: float = 0.5        # ...m, up to this far along the track from it; False: anywhere on the lap
     steer_delay_steps: int = 0       # steering delay in env steps (domain randomization, step 10)
     aeb: bool = True                 # apply the car's lidar AEB (as on the car with the safety stack on)
     reward: RewardWeights = field(default_factory=RewardWeights)
@@ -166,7 +168,13 @@ class DriveEnv(gym.Env):
         self.lap_length = cum_len[-1]
 
         # Start pose: a point on the centerline, facing along it (flipped when reversed), plus noise.
-        s0 = options.get('s0', rng.uniform(0, self.lap_length)) % self.lap_length
+        if 's0' in options:
+            s0 = options['s0']
+        elif self.cfg.start_on_straights:
+            s0 = m.straight_middles[rng.integers(len(m.straight_middles))] + rng.uniform(-1, 1) * self.cfg.start_window
+        else:
+            s0 = rng.uniform(0, self.lap_length)
+        s0 %= self.lap_length
         i = int(np.searchsorted(cum_len, s0, side='right') - 1) % len(centerline)
         p, q = centerline[i], centerline[(i + 1) % len(centerline)]
         yaw = np.arctan2(q[1] - p[1], q[0] - p[0])
@@ -364,7 +372,8 @@ class DriveEnv(gym.Env):
             col = np.clip(((centerline[:, 0] - origin[0]) / resolution).astype(int), 0, clearance.shape[1] - 1)
             row = np.clip(((centerline[:, 1] - origin[1]) / resolution).astype(int), 0, clearance.shape[0] - 1)
             self._sims[path] = MapData(make_f110_env(track, self.cfg.steer_delay_steps), track, centerline, cum_len,
-                                       blocked, resolution, origin, clearance[row, col], island_pixel(blocked))
+                                       blocked, resolution, origin, clearance[row, col], island_pixel(blocked),
+                                       straight_middles(centerline, cum_len))
         return self._sims[path]
 
 
@@ -380,7 +389,24 @@ class MapData:
     origin: tuple
     half_widths: np.ndarray      # (N,) m, wall clearance at each centerline point
     island: tuple                # (row, col) of a pixel of the island, for the passability check
+    straight_middles: tuple      # s (m) of the middle of the two straights (straight_middles)
     boxes_drawn: bool = False    # the simulator currently has boxes drawn in
+
+
+def straight_middles(centerline, cum_len, window=1.0):
+    """s (m) of the middles of the two straights: where the centerline curves least (curvature averaged over
+    +-window m), once in each half of the lap. On the real track these are the middles of the two long sides
+    (s = 5.7 and 17.1 m), where the car is put down to start."""
+    seg = np.diff(cum_len)
+    heading = np.unwrap(np.arctan2(*np.diff(np.vstack([centerline, centerline[:1]]), axis=0).T[::-1]))
+    curvature = np.abs(np.gradient(heading) / seg)
+    n = max(1, int(round(window / np.mean(seg))))
+    smooth = np.convolve(np.r_[curvature[-n:], curvature, curvature[:n]], np.ones(2 * n + 1) / (2 * n + 1), 'valid')
+    s = cum_len[:-1]
+    first = int(np.argmin(smooth))
+    opposite = np.abs(((s - s[first]) % cum_len[-1]) - cum_len[-1] / 2) < cum_len[-1] / 4   # the other half of the lap
+    second = int(np.flatnonzero(opposite)[np.argmin(smooth[opposite])])
+    return float(s[first]), float(s[second])
 
 
 def car_outline(spacing=0.01, margin=0.0):

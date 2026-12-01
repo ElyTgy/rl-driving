@@ -71,10 +71,11 @@ def env_config(delay):
     """The DriveConfig every training env uses (apart from its steering delay)."""
     cfg = DriveConfig(maps=MAP_SETS[MAPS](), steer_delay_steps=delay, max_speed=MAX_SPEED)
     if RANDOM_START:
-        # Up to 0.4 m off the centerline and 0.6 rad (34 deg) off the track direction (poses that would put the
-        # car within 5 cm of a wall or box are redrawn); 30% of starts at standstill, as on the car, the rest
-        # moving at 0.3-1.0 m/s.
-        cfg.start_lateral, cfg.start_heading = 0.4, 0.6
+        # As the car is started: within 0.5 m of the middle of a straight, up to 0.15 m off the centerline and
+        # 20 deg off the track direction (poses within 5 cm of a wall or box are redrawn). 30% of starts at
+        # standstill, as on the car, the rest moving at 0.3-1.0 m/s.
+        cfg.start_on_straights, cfg.start_window = True, 0.5
+        cfg.start_lateral, cfg.start_heading = 0.15, np.radians(20)
         cfg.start_stopped_prob, cfg.start_speed = 0.3, (0.3, 1.0)
     if LIDAR_NOISE:
         cfg.lidar_noise = LidarNoise(noise_std=(0.005, 0.04), dropout=(0.0, 0.03), far_dropout=(0.3, 0.9),
@@ -147,7 +148,8 @@ def main():
     parser.add_argument('--maps', choices=sorted(MAP_SETS), default='mix',
                         help='mix: real track 30%%, its variants 40%%, random tracks 30%%; real: only the real track')
     parser.add_argument('--random-start', action='store_true',
-                        help='random start: up to 0.4 m off the centerline, 0.6 rad off its direction, standstill or moving')
+                        help='start as on the car: middle of a straight, up to 0.15 m off the centerline, +-20 deg, '
+                        'standstill or moving')
     parser.add_argument('--lidar-noise', action='store_true',
                         help='lidar errors: noise 0.5-4 cm, dropouts 0-3%% (30-90%% beyond 3-8 m), scale +-2%%, '
                         'mount +-0.5 deg, false short readings')
