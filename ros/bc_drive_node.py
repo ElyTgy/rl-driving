@@ -25,7 +25,7 @@ Where the commands go (parameter `drive_topic`):
     mode the node refuses to publish straight to /drive, because that would bypass the AEB.
     Publishing to /drive is only allowed in the sim, for quick tests without the arbiter.
 
-Run it with the ROS Python, not the project venv (see ros/README.md):
+Run it with the ROS Python, not the project venv (see notes/ros.md, local only):
     ros2 launch ros/bc_drive_launch.py mode:=car          # car: safety node + arbiter + this node
     python3 ros/bc_drive_node.py                         # sim only, straight to /drive
 """

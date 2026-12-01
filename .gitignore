@@ -55,3 +55,6 @@ rl/check_reward.py
 rl/check_obstacles.py
 rl/check_policy.py
 IMG_1942.HEIC
+
+# --- local notes (sim/RL details for the local agent; only the root README is published) ---
+notes/
