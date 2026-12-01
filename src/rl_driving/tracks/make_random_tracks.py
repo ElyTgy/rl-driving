@@ -16,16 +16,16 @@ Each track:
        counterclockwise), so every track has real S-bends.
 The centerline is written counterclockwise; the env drives each map in both directions.
 
-Output: rl/tracks/maps/random/{train,eval}_NNN.{png,yaml}, *_centerline.csv, plus previews/random.png.
+Output: src/rl_driving/tracks/maps/random/{train,eval}_NNN.{png,yaml}, *_centerline.csv, plus previews/random.png.
 Train and eval tracks use separate seeds, so the eval tracks are never trained on.
-Usage (from the repo root): ~/sim_ws/.venv/bin/python rl/tracks/make_random_tracks.py [--train 20 --eval 5]
+Usage (from the repo root): ~/sim_ws/.venv/bin/python src/rl_driving/tracks/make_random_tracks.py [--train 20 --eval 5]
 """
 import argparse
 import os
 
 import numpy as np
 
-HERE = os.path.dirname(os.path.abspath(__file__))                 # rl/tracks/
+HERE = os.path.dirname(os.path.abspath(__file__))                 # src/rl_driving/tracks/
 from track_tools import (TrackRules, build_band_track, closed_length, curvature,  # noqa: E402
                          resample_closed, save_previews, smooth_periodic, write_track)
 

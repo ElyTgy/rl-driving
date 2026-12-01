@@ -5,7 +5,7 @@ PPO talks to it through two calls (the gymnasium API):
     step(action) -> observation, reward, terminated, truncated, info
 
 Observation: make_observation(scan, previous scan, speed, yaw rate), the SAME function BC training and
-             the ROS node on the car use (rl_driving.preprocess), so the policy sees identical inputs.
+             the ROS node on the car use (driving_common.preprocess), so the policy sees identical inputs.
 Action:      2 numbers in [-1, 1] -> steering and speed with action_to_steer / action_to_speed, the
              same mapping as BC (steering +-0.42 rad, speed 0.5-2.0 m/s).
 Time:        one step = one lidar scan period on the car (DT = 26 ms), simulated as SUBSTEPS physics steps.
@@ -19,9 +19,9 @@ AEB:         the car's lidar emergency braking (rl_driving.aeb, a copy of the te
              Stuck: stage 2 firing while the car is already stopped can never clear (the command stays (0, 0),
              so the scan and the speed never change), so the episode ends there, as a failure like a crash
              (the user's choice: on the car someone has to pick it up).
-Obstacles:   each reset draws a random passable layout of boxes into the map (rl_driving.rl.obstacles,
+Obstacles:   each reset draws a random passable layout of boxes into the map (rl_driving.obstacles,
              DriveConfig.obstacles); the lidar sees them and hitting one is a crash. info['obstacles'].
-Reward:      rl_driving.rl.reward.compute_reward (progress, crash/stuck, AEB, centring, steering changes);
+Reward:      rl_driving.reward.compute_reward (progress, crash/stuck, AEB, centring, steering changes);
              its terms are in info['reward_terms'].
 
 f1tenth_gym details handled here (found while building the maps, see CLAUDE.md):
@@ -41,14 +41,13 @@ import gymnasium as gym
 import numpy as np
 from scipy.ndimage import distance_transform_edt
 
-from ..aeb import LidarAEB, apply_aeb
-from ..preprocess import OBS_DIM, action_to_speed, action_to_steer, make_observation
+from .aeb import LidarAEB, apply_aeb
+from driving_common.preprocess import OBS_DIM, action_to_speed, action_to_steer, make_observation
 from .obstacles import ObstacleConfig, island_pixel, place_boxes, rasterize
 from .reward import RewardWeights, compute_reward
 from .tracks import load_track
 
-REPO_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..'))
-MAPS_DIR = os.path.join(REPO_DIR, 'rl', 'tracks', 'maps')
+MAPS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'tracks', 'maps')
 
 DT = 0.026            # s per step: the car's lidar scan period (~38 Hz)
 SUBSTEPS = 4          # physics steps per env step (6.5 ms each)

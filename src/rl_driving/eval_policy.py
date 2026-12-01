@@ -8,7 +8,7 @@ Episode set (EPISODE_SECONDS each):
         REAL_EMPTY starts without obstacles + REAL_LAYOUTS seeded obstacle layouts
     generalisation: the held-out eval maps (real_variants/eval_*, random/eval_*: never trained on),
         both directions, GEN_EMPTY start without obstacles + GEN_LAYOUTS layouts each
-Obstacle layouts come from rl_driving.rl.obstacles.place_boxes with prob 1 (always boxes) and a fixed seed
+Obstacle layouts come from rl_driving.obstacles.place_boxes with prob 1 (always boxes) and a fixed seed
 per episode, so they change only if obstacles.py or its config changes (then re-run the baseline too).
 
 Per episode: how it ended (time limit = success, crash, stuck behind the AEB), laps, first-lap time,
@@ -16,7 +16,7 @@ AEB stage 1/2 share of steps, mean speed, mean |offset from the centerline| / ha
 Results: a table per group, and a JSON with every episode (default checkpoints/eval/<policy name>.json).
 
 Usage (from the repo root, sim venv):
-    ~/sim_ws/.venv/bin/python rl/eval_policy.py checkpoints/bc_v2.npz [--workers 8] [--out results.json]
+    ~/sim_ws/.venv/bin/python src/rl_driving/eval_policy.py checkpoints/bc_v2.npz [--workers 8] [--out results.json]
 """
 import argparse
 import json
@@ -27,12 +27,12 @@ from multiprocessing import Pool
 
 import numpy as np
 
-REPO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+REPO_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # src/<package>/ -> repo root
 sys.path.insert(0, os.path.join(REPO_DIR, 'src'))
-from rl_driving.numpy_policy import NumpyPolicy  # noqa: E402
-from rl_driving.preprocess import speed_to_action  # noqa: E402
-from rl_driving.rl.env import DT, MAPS_DIR, DriveConfig, DriveEnv, map_paths  # noqa: E402
-from rl_driving.rl.obstacles import ObstacleConfig, place_boxes  # noqa: E402
+from driving_common.numpy_policy import NumpyPolicy  # noqa: E402
+from driving_common.preprocess import speed_to_action  # noqa: E402
+from rl_driving.env import DT, MAPS_DIR, DriveConfig, DriveEnv, map_paths  # noqa: E402
+from rl_driving.obstacles import ObstacleConfig, place_boxes  # noqa: E402
 
 EPISODE_SECONDS = 60.0
 REAL_EMPTY, REAL_LAYOUTS = 3, 20     # per direction on real_track

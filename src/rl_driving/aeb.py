@@ -36,7 +36,7 @@ MIN_HALF_DIST = 0.22             # m, half width of the "ahead" corridor
 STAGE_1_SPEED = 0.85             # m/s, speed the arbiter sends in stage 1
 STAGE_2_SPEED = 0.0
 
-# The car's lidar (and the sim's, see rl/env.py): 1081 beams from -135 to +135 deg, valid 0.02-30 m.
+# The car's lidar (and the sim's, see src/rl_driving/env.py): 1081 beams from -135 to +135 deg, valid 0.02-30 m.
 ANGLE_MIN, ANGLE_MAX, N_BEAMS = np.deg2rad(-135.0), np.deg2rad(135.0), 1081
 RANGE_MIN, RANGE_MAX = 0.02, 30.0
 

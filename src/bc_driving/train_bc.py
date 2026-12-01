@@ -1,16 +1,16 @@
-"""Train the BC MLP: steering and speed (the v1 steering-only version is bc/02_train_bc.ipynb).
+"""Train the BC MLP: steering and speed (the v1 steering-only version is src/bc_driving/02_train_bc.ipynb).
 
 Steps:
-  1. Load the k-fold dataset made by bc/build_dataset.py (processed/bc_v<version>_folds.npz).
+  1. Load the k-fold dataset made by src/bc_driving/build_dataset.py (processed/bc_v<version>_folds.npz).
   2. K-fold: per fold, train the MLP with early stopping on the val rows, and score it next to
      three baselines (linear = ridge regression, mean, zero). Print mean ± std over the folds.
   3. Train the final model on all rows for the median best epoch of the folds (+1), and save it with
      the settings and k-fold scores to checkpoints/bc_v<version>.pt, plus a JSON of the results.
 
 Usage (from the repo root; the whole run takes ~15 min on this 2-core machine):
-    nice .venv/bin/python bc/train_bc.py
-    nice .venv/bin/python bc/train_bc.py --plots checkpoints/plots   # also save plots as PNGs
-    nice .venv/bin/python bc/train_bc.py --final-epochs 120          # skip k-fold, final model only
+    nice .venv/bin/python src/bc_driving/train_bc.py
+    nice .venv/bin/python src/bc_driving/train_bc.py --plots checkpoints/plots   # also save plots as PNGs
+    nice .venv/bin/python src/bc_driving/train_bc.py --final-epochs 120          # skip k-fold, final model only
 """
 import argparse
 import json
@@ -19,11 +19,11 @@ import os
 import numpy as np
 import torch
 
-from rl_driving.bc.model import predict, save_model, train_bc
-from rl_driving.bc.evaluate import fit_ridge, metrics
-from rl_driving.preprocess import PREPROC_VERSION, STEER_MAX, action_to_speed
+from bc_driving.model import predict, save_model, train_bc
+from bc_driving.evaluate import fit_ridge, metrics
+from driving_common.preprocess import PREPROC_VERSION, STEER_MAX, action_to_speed
 
-REPO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+REPO_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # src/<package>/ -> repo root
 DEFAULT_DATA = os.path.join(REPO_DIR, 'processed', f'bc_v{PREPROC_VERSION}_folds.npz')
 DEFAULT_OUT = os.path.join(REPO_DIR, 'checkpoints', f'bc_v{PREPROC_VERSION}.pt')
 MODELS = ['mlp', 'linear', 'mean', 'zero']

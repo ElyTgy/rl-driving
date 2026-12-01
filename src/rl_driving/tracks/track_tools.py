@@ -2,7 +2,7 @@
 
 Used by the track scripts next to this file (make_real_track.py, make_track_variants.py, ...), which
 import it directly (Python searches the running script's own folder). The file format and the map
-reader are in rl_driving.rl.tracks, which the RL env imports.
+reader are in rl_driving.tracks, which the RL env imports.
 """
 import pathlib
 import sys
@@ -12,8 +12,8 @@ import numpy as np
 from PIL import Image, ImageDraw
 from scipy.ndimage import distance_transform_edt, map_coordinates
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / 'src'))
-from rl_driving.rl.tracks import MapGrid  # noqa: E402
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
+from rl_driving.tracks import MapGrid  # noqa: E402
 
 
 def superellipse(a, b, n, num=2000):

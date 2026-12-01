@@ -16,9 +16,10 @@ dependencies = [
     "torch>=2.15.0",
 ]
 
-[project.scripts]
-rl-driving = "rl_driving:main"
-
 [build-system]
 requires = ["uv_build>=0.12.24,<0.13.0"]
 build-backend = "uv_build"
+
+[tool.uv.build-backend]
+# three packages in src/: shared code, BC and RL
+module-name = ["driving_common", "bc_driving", "rl_driving"]

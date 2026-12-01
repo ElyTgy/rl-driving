@@ -1,30 +1,30 @@
-"""Build the BC training datasets from the recorded runs (script version of bc/data-cleaning.ipynb).
+"""Build the BC training datasets from the recorded runs (script version of src/bc_driving/data-cleaning.ipynb).
 
 Data: the MS5 gap_follow runs of 2026-11-24 (obstacles, speed 1.0-1.8 m/s). The bc_v1 version of this
 script, on the 2026-11-06 wall_follow runs, is in git history.
 
 Steps:
-  1. Clean every run in RUNS (src/rl_driving/bc/cleaning.py): drop rows with missing data, while the safety
+  1. Clean every run in RUNS (src/bc_driving/cleaning.py): drop rows with missing data, while the safety
      system has the car stopped, while stopped, after the run's cut time, or without a valid previous scan.
-  2. Turn the kept rows into network inputs X and labels y = [steer, speed] (src/rl_driving/preprocess.py).
+  2. Turn the kept rows into network inputs X and labels y = [steer, speed] (src/driving_common/preprocess.py).
   3. Make the blocked k-fold split (time chunks shuffled into folds, with a gap around val chunks) and
-     save it to processed/bc_v<version>_folds.npz (what bc/train_bc.py trains on).
+     save it to processed/bc_v<version>_folds.npz (what src/bc_driving/train_bc.py trains on).
   4. Print a summary, and optionally save check plots.
 
 Usage (from the repo root):
-    .venv/bin/python bc/build_dataset.py
-    .venv/bin/python bc/build_dataset.py --plots processed/plots # also save check plots as PNGs
+    .venv/bin/python src/bc_driving/build_dataset.py
+    .venv/bin/python src/bc_driving/build_dataset.py --plots processed/plots # also save check plots as PNGs
 """
 import argparse
 import os
 
 import numpy as np
 
-from rl_driving.bc.cleaning import RunConfig, clean_run, describe_dropped_rows
-from rl_driving.preprocess import (N_BINS, OBS_DIM, PREPROC_VERSION, make_observation, speed_to_action,
+from bc_driving.cleaning import RunConfig, clean_run, describe_dropped_rows
+from driving_common.preprocess import (N_BINS, OBS_DIM, PREPROC_VERSION, make_observation, speed_to_action,
                                    steer_to_action)
 
-REPO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+REPO_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # src/<package>/ -> repo root
 RAW_DIR = os.path.join(REPO_DIR, 'raw-data', 'data-logs_2026-11-24')
 DEFAULT_OUT_DIR = os.path.join(REPO_DIR, 'processed')
 
@@ -134,7 +134,7 @@ def build_kfold_split(dataset_by_run, cleaned_by_run, run_ids):
     for k in range(NUM_FOLDS):
         train_masks[k], val_masks[k] = fold_train_val_masks(fold, run_index, time_s, k)
 
-    # Key names match what bc/train_bc.py reads.
+    # Key names match what src/bc_driving/train_bc.py reads.
     return {
         'X': features, 'y': labels, 'drift': drift, 't': time_s, 'run': run_index,
         'chunk': chunk_id, 'fold': fold, 'train_masks': train_masks, 'val_masks': val_masks,
@@ -189,7 +189,7 @@ def save_check_plots(plot_dir, cleaned_by_run, kfold):
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
 
-    from rl_driving.preprocess import BEAMS_PER_BIN, HORIZON, N_BEAMS, reduce_scan
+    from driving_common.preprocess import BEAMS_PER_BIN, HORIZON, N_BEAMS, reduce_scan
 
     os.makedirs(plot_dir, exist_ok=True)
 

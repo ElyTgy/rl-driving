@@ -2,7 +2,7 @@
 # Installed 2026-12-01 with:
 #
 #   ~/sim_ws/.venv/bin/pip install --extra-index-url https://download.pytorch.org/whl/cpu \
-#       -r rl/requirements-sim.txt
+#       -r src/rl_driving/requirements-sim.txt
 #
 # The pins at the bottom are packages that were ALREADY installed. They are pinned so that pip refuses
 # to change them rather than silently upgrading: numba needs this numpy, f1tenth_gym needs this

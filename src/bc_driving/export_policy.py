@@ -5,8 +5,8 @@ After exporting, the script runs both versions on the training observations and 
 they agree, so a wrong layer order or a missing transpose cannot slip through.
 
 Usage (from the repo root, in the project venv):
-    .venv/bin/python bc/export_policy.py                          # checkpoints/bc_v2.pt -> .npz
-    .venv/bin/python bc/export_policy.py --checkpoint path/to/model.pt
+    .venv/bin/python src/bc_driving/export_policy.py                          # checkpoints/bc_v2.pt -> .npz
+    .venv/bin/python src/bc_driving/export_policy.py --checkpoint path/to/model.pt
 """
 import argparse
 import os
@@ -15,11 +15,11 @@ import numpy as np
 import torch
 from torch import nn
 
-from rl_driving.bc.model import load_model, predict
-from rl_driving.numpy_policy import NumpyPolicy
-from rl_driving.preprocess import PREPROC_VERSION
+from bc_driving.model import load_model, predict
+from driving_common.numpy_policy import NumpyPolicy
+from driving_common.preprocess import PREPROC_VERSION
 
-REPO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+REPO_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # src/<package>/ -> repo root
 DEFAULT_CHECKPOINT = os.path.join(REPO_DIR, 'checkpoints', f'bc_v{PREPROC_VERSION}.pt')
 DEFAULT_DATA = os.path.join(REPO_DIR, 'processed', f'bc_v{PREPROC_VERSION}_folds.npz')
 MAX_ALLOWED_DIFF = 1e-4      # normalised actions; float32 rounding is ~1e-6

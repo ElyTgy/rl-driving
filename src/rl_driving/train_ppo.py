@@ -3,7 +3,7 @@
 What happens:
     1. N_ENVS copies of DriveEnv run in parallel processes (each with its own random maps, directions,
        starts and obstacles). PPO collects n_steps from each, then updates the networks, and repeats.
-    2. Start: the actor is bc_v2 (rl_driving.rl.policy.load_bc), the critic predicts 0 everywhere.
+    2. Start: the actor is bc_v2 (rl_driving.policy.load_bc), the critic predicts 0 everywhere.
     3. Critic warm-up (--warmup steps): the actor (and its noise level) is frozen and only the critic
        learns. Why: PPO judges each action by comparing what happened with what the critic expected
        (the "advantage"). A critic that still says 0 everywhere gives nonsense advantages, and the first
@@ -12,7 +12,7 @@ What happens:
        kept: small learning rate, clip range 0.1 (each update may change an action's probability by at
        most ~10%), and an update stops early if the policy moves too far (target_kl).
     5. Every --save-every steps and at the end: the SB3 model (.zip, to continue training) and the actor
-       exported as .npz (the format eval_policy.py and the ROS node use). At the end, rl/eval_policy.py
+       exported as .npz (the format eval_policy.py and the ROS node use). At the end, src/rl_driving/eval_policy.py
        runs on the final policy unless --no-eval.
 
 Output: checkpoints/rl/<name>/ with config.json, progress.csv (SB3 training log plus our episode stats),
@@ -27,7 +27,7 @@ Reading the log (progress.csv / printed tables), per update:
     train/std                                    exploration noise (starts at 0.22)
 
 Usage (from the repo root, sim venv):
-    nice ~/sim_ws/.venv/bin/python rl/train_ppo.py --name first_run [--steps 200000 --warmup 50000 --n-envs 8]
+    nice ~/sim_ws/.venv/bin/python src/rl_driving/train_ppo.py --name first_run [--steps 200000 --warmup 50000 --n-envs 8]
 """
 import argparse
 import dataclasses
@@ -40,16 +40,16 @@ import time
 import numpy as np
 import torch
 
-REPO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+REPO_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # src/<package>/ -> repo root
 sys.path.insert(0, os.path.join(REPO_DIR, 'src'))
 from stable_baselines3 import PPO  # noqa: E402
 from stable_baselines3.common.callbacks import BaseCallback  # noqa: E402
 from stable_baselines3.common.logger import configure  # noqa: E402
 from stable_baselines3.common.vec_env import VecMonitor  # noqa: E402
 
-from rl_driving.rl.env import DriveConfig, DriveEnv  # noqa: E402
-from rl_driving.rl.policy import export_numpy, load_bc, policy_kwargs  # noqa: E402
-from rl_driving.rl.vec_env import BatchedSubprocVecEnv  # noqa: E402
+from rl_driving.env import DriveConfig, DriveEnv  # noqa: E402
+from rl_driving.policy import export_numpy, load_bc, policy_kwargs  # noqa: E402
+from rl_driving.vec_env import BatchedSubprocVecEnv  # noqa: E402
 
 
 STEER_DELAYS = [0]   # set from --steer-delay in main (module level so the worker processes get it)
@@ -136,7 +136,7 @@ def main():
     parser.add_argument('--target-kl', type=float, default=0.02)
     parser.add_argument('--save-every', type=int, default=50_000)
     parser.add_argument('--seed', type=int, default=0)
-    parser.add_argument('--no-eval', action='store_true', help='skip rl/eval_policy.py at the end')
+    parser.add_argument('--no-eval', action='store_true', help='skip src/rl_driving/eval_policy.py at the end')
     args = parser.parse_args()
 
     out_dir = os.path.join(REPO_DIR, 'checkpoints', 'rl', args.name)
@@ -175,7 +175,7 @@ def main():
     print(f'trained {model.num_timesteps} steps in {minutes:.1f} min ({model.num_timesteps / minutes / 60:.0f} steps/s)')
 
     if not args.no_eval:
-        subprocess.run([sys.executable, '-W', 'ignore', os.path.join(REPO_DIR, 'rl', 'eval_policy.py'),
+        subprocess.run([sys.executable, '-W', 'ignore', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'eval_policy.py'),
                         os.path.join(out_dir, 'policy_final.npz'), '--out', os.path.join(out_dir, 'eval.json'),
                         '--steer-delay', str(max(STEER_DELAYS))]
                        + (['--max-speed', str(args.max_speed)] if args.max_speed else []),

@@ -48,12 +48,12 @@ install/
 log/
 
 # --- local-only files (kept out of the repo on purpose): RL scripts and the track sketch photo ---
-rl/tracks/make_real_track.py
-rl/tracks/check_track.py
-rl/check_env.py
-rl/check_reward.py
-rl/check_obstacles.py
-rl/check_policy.py
+src/rl_driving/tracks/make_real_track.py
+src/rl_driving/tracks/check_track.py
+src/rl_driving/check_env.py
+src/rl_driving/check_reward.py
+src/rl_driving/check_obstacles.py
+src/rl_driving/check_policy.py
 IMG_1942.HEIC
 
 # --- local notes (sim/RL details for the local agent; only the root README is published) ---

@@ -1,8 +1,8 @@
 """Reading simulator tracks: the map format, and loading a map into f1tenth_gym.
 
 The tools that MAKE maps (drawing walls, finding the centerline, writing the files) live with the
-track scripts in rl/tracks/track_tools.py. This module only has what the RL env and the training and
-evaluation code need to READ maps, so it stays importable from anywhere as rl_driving.rl.tracks.
+track scripts in src/rl_driving/tracks/track_tools.py. This module only has what the RL env and the training and
+evaluation code need to READ maps, so it stays importable from anywhere as rl_driving.tracks.
 
 A track on disk is three files in one folder (the format f1tenth_gym and the ROS sim both read):
     <name>.png              occupancy image: white = free floor, black = wall/blocked. Row 0 is the TOP of the map.

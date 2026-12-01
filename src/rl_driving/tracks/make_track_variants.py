@@ -17,9 +17,9 @@ is too wide (the island has shrunk away at an end, leaving a wide open area), or
 to drive (track_tools.TrackRules). Final check: check_track.py --driver pp in both directions.
 Both driving directions come from the env, not from separate files.
 
-Output: rl/tracks/maps/real_variants/{train,eval}_NNN.{png,yaml}, *_centerline.csv, plus previews/real_variants.png.
+Output: src/rl_driving/tracks/maps/real_variants/{train,eval}_NNN.{png,yaml}, *_centerline.csv, plus previews/real_variants.png.
 Train and eval variants use separate seeds, so the eval maps are never trained on.
-Usage (from the repo root): ~/sim_ws/.venv/bin/python rl/tracks/make_track_variants.py [--train 30 --eval 5]
+Usage (from the repo root): ~/sim_ws/.venv/bin/python src/rl_driving/tracks/make_track_variants.py [--train 30 --eval 5]
 """
 import argparse
 import os
@@ -27,10 +27,10 @@ import sys
 
 import numpy as np
 
-HERE = os.path.dirname(os.path.abspath(__file__))                 # rl/tracks/
-REPO_DIR = os.path.dirname(os.path.dirname(HERE))
+HERE = os.path.dirname(os.path.abspath(__file__))                 # src/rl_driving/tracks/
+REPO_DIR = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
 sys.path.insert(0, os.path.join(REPO_DIR, 'src'))
-from rl_driving.rl.tracks import read_map  # noqa: E402
+from rl_driving.tracks import read_map  # noqa: E402
 from track_tools import (TrackRules, build_band_track, closed_length, closed_normals,  # noqa: E402
                          save_previews, smooth_periodic, width_along, write_track)
 

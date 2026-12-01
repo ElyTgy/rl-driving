@@ -4,7 +4,7 @@
 Every control period (26 ms, the real lidar's scan period) it:
     1. takes the newest lidar scan and the scan from the previous control step,
     2. takes the forward speed and yaw rate (from odometry in the sim, odometry + IMU on the car),
-    3. builds the observation with rl_driving.preprocess.make_observation (the same function
+    3. builds the observation with driving_common.preprocess.make_observation (the same function
        used to build the training data, so the network sees exactly what it was trained on),
     4. runs the MLP to get a steering angle and a speed,
     5. publishes them, with the speed capped at the `max_speed` parameter.
@@ -16,7 +16,7 @@ timer keeps "previous scan" meaning the same thing on the sim and the car.
 Modes (parameter `mode`):
     sim  odometry on /ego_racecar/odom with standard signs; yaw rate from odometry (no IMU in the sim)
     car  odometry on /odom, sign-flipped; yaw rate from the IMU on /sensors/imu/raw, in deg/s.
-         Converted with rl_driving.car_signals, the same functions the training data went through.
+         Converted with driving_common.car_signals, the same functions the training data went through.
 
 Where the commands go (parameter `drive_topic`):
     The car must be driven through the drive_arbiter, which is what applies the safety node's
@@ -47,9 +47,9 @@ from std_msgs.msg import Bool
 # straight from this repo's src/ folder. It only needs numpy.
 REPO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO_DIR, 'src'))
-from rl_driving.car_signals import speed_from_car_odom, yaw_rate_from_car_imu  # noqa: E402
-from rl_driving.numpy_policy import NumpyPolicy                                # noqa: E402
-from rl_driving.preprocess import N_BEAMS, action_to_speed, action_to_steer, make_observation  # noqa: E402
+from driving_common.car_signals import speed_from_car_odom, yaw_rate_from_car_imu  # noqa: E402
+from driving_common.numpy_policy import NumpyPolicy                                # noqa: E402
+from driving_common.preprocess import N_BEAMS, action_to_speed, action_to_steer, make_observation  # noqa: E402
 
 DEFAULT_POLICY = os.path.join(REPO_DIR, 'checkpoints', 'bc_v2.npz')
 

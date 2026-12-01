@@ -105,7 +105,7 @@ def generate_launch_description():
         DeclareLaunchArgument('max_speed', default_value='1.0',
                               description='m/s, cap on the speed the model asks for (the expert drove 1.0-1.8 m/s).'),
         DeclareLaunchArgument('policy_path', default_value=DEFAULT_POLICY,
-                              description='numpy policy made by bc/export_policy.py'),
+                              description='numpy policy made by src/bc_driving/export_policy.py'),
         DeclareLaunchArgument('target_laps', default_value='1',
                               description='car only: lap_count stops the car after this many laps'),
         DeclareLaunchArgument('record', default_value='true', choices=['true', 'false'],

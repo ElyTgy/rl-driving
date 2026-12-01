@@ -28,7 +28,7 @@ import numpy as np
 import torch
 from torch import nn
 
-from ..numpy_policy import NumpyPolicy
+from driving_common.numpy_policy import NumpyPolicy
 
 LOG_STD_INIT = -1.5
 
