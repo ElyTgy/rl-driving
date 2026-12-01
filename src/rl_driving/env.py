@@ -77,6 +77,11 @@ def default_train_maps():
     return maps
 
 
+def real_track_maps():
+    """Only the real track (the map of the user's physical track)."""
+    return [(os.path.join(MAPS_DIR, 'real_track.yaml'), 1.0)]
+
+
 @dataclass
 class DriveConfig:
     maps: list = field(default_factory=default_train_maps)   # [(yaml path, weight)]

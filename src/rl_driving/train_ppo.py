@@ -47,19 +47,25 @@ from stable_baselines3.common.callbacks import BaseCallback  # noqa: E402
 from stable_baselines3.common.logger import configure  # noqa: E402
 from stable_baselines3.common.vec_env import VecMonitor  # noqa: E402
 
-from rl_driving.env import DriveConfig, DriveEnv  # noqa: E402
+from rl_driving.env import DriveConfig, DriveEnv, default_train_maps, real_track_maps  # noqa: E402
 from rl_driving.policy import export_numpy, load_bc, policy_kwargs  # noqa: E402
 from rl_driving.vec_env import BatchedSubprocVecEnv  # noqa: E402
 
 
 STEER_DELAYS = [0]   # set from --steer-delay in main (module level so the worker processes get it)
 MAX_SPEED = None     # set from --max-speed in main
+MAPS = 'mix'         # set from --maps in main
+MAP_SETS = {'mix': default_train_maps, 'real': real_track_maps}
 
 
 def make_env():
     """One env; its steering delay is drawn once from STEER_DELAYS, so the envs train on a mix of delays."""
-    delay = int(np.random.default_rng().choice(STEER_DELAYS))
-    return DriveEnv(DriveConfig(steer_delay_steps=delay, max_speed=MAX_SPEED))
+    return DriveEnv(env_config(int(np.random.default_rng().choice(STEER_DELAYS))))
+
+
+def env_config(delay):
+    """The DriveConfig every training env uses (apart from its steering delay)."""
+    return DriveConfig(maps=MAP_SETS[MAPS](), steer_delay_steps=delay, max_speed=MAX_SPEED)
 
 
 def actor_parameters(policy):
@@ -119,6 +125,8 @@ def main():
     parser.add_argument('--name', required=True, help='run name: output goes to checkpoints/rl/<name>/')
     parser.add_argument('--bc', default=os.path.join(REPO_DIR, 'checkpoints', 'bc_v2.npz'),
                         help='starting actor (.npz): bc_v2 or an earlier run\'s policy_*.npz')
+    parser.add_argument('--maps', choices=sorted(MAP_SETS), default='mix',
+                        help='mix: real track 30%%, its variants 40%%, random tracks 30%%; real: only the real track')
     parser.add_argument('--max-speed', type=float, help='cap the commanded speed (m/s) like the car node\'s max_speed')
     parser.add_argument('--steer-delay', default='0', help='steering delay in env steps (26 ms each); a comma list '
                         '(e.g. 0,2,4) gives each env one of them at random')
@@ -144,11 +152,11 @@ def main():
         sys.exit(f'{out_dir} exists; pick another --name')
     os.makedirs(out_dir)
     torch.set_num_threads(2)
-    global STEER_DELAYS, MAX_SPEED
-    MAX_SPEED = args.max_speed
+    global STEER_DELAYS, MAX_SPEED, MAPS
+    MAX_SPEED, MAPS = args.max_speed, args.maps
     STEER_DELAYS = [int(d) for d in args.steer_delay.split(',')]
     with open(os.path.join(out_dir, 'config.json'), 'w') as f:
-        json.dump({'args': vars(args), 'env': dataclasses.asdict(DriveConfig())}, f,
+        json.dump({'args': vars(args), 'env': dataclasses.asdict(env_config(STEER_DELAYS[0]))}, f,
                   indent=1, default=str)
 
     venv = VecMonitor(BatchedSubprocVecEnv(make_env, args.workers, args.envs_per_worker, start_method='fork'))
