@@ -16,7 +16,7 @@ Window:
   bottom: slider (moves every panel), Play/Pause button.
 Keys: left/right = 1 row, up/down = 10 rows, space = play/pause.
 
-The drop rules below repeat the ones in src/bc_driving/data-cleaning.ipynb (make_masks). Keep them in sync,
+The drop rules below repeat the ones in archive/notebooks/data-cleaning.ipynb (make_masks). Keep them in sync,
 or better, move the notebook's cleaning functions into src/rl_driving and import them here.
 """
 import argparse

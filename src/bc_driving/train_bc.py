@@ -1,4 +1,4 @@
-"""Train the BC MLP: steering and speed (the v1 steering-only version is src/bc_driving/02_train_bc.ipynb).
+"""Train the BC MLP: steering and speed (the v1 steering-only version is archive/notebooks/02_train_bc.ipynb).
 
 Steps:
   1. Load the k-fold dataset made by src/bc_driving/build_dataset.py (processed/bc_v<version>_folds.npz).

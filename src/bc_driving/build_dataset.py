@@ -1,4 +1,4 @@
-"""Build the BC training datasets from the recorded runs (script version of src/bc_driving/data-cleaning.ipynb).
+"""Build the BC training datasets from the recorded runs (script version of archive/notebooks/data-cleaning.ipynb).
 
 Data: the MS5 gap_follow runs of 2026-11-24 (obstacles, speed 1.0-1.8 m/s). The bc_v1 version of this
 script, on the 2026-11-06 wall_follow runs, is in git history.
