@@ -162,6 +162,7 @@ class DriveEnv(gym.Env):
         path = options.get('map') or self.map_paths[rng.choice(len(self.map_paths), p=self.map_weights)]
         m = self._get_sim(path)
         self.sim, centerline, cum_len, self.half_widths = m.env, m.centerline, m.cum_len, m.half_widths
+        self.centerline = centerline
         self.cum_len = cum_len
         self.map_path = path
         self.reverse = bool(options.get('reverse', rng.random() < self.cfg.reverse_prob))
@@ -242,6 +243,8 @@ class DriveEnv(gym.Env):
         if self.cfg.max_speed is not None:
             speed = min(speed, self.cfg.max_speed)
         sent_steer, sent_speed = apply_aeb(aeb_stage, steer, speed)
+        pos_before = self.sim.sim.state.standard_state[0][:2].copy()
+        direction = self._track_direction()
         obs, _, _, _, _ = self.sim.step(np.array([[sent_steer, sent_speed]]))
         self.prev_obs_scan = self.obs_scan
         self._read(obs)
@@ -252,6 +255,10 @@ class DriveEnv(gym.Env):
         ds = -ds if self.reverse else ds
         self.s = s_new
         self.progress += ds
+        # Rewarded progress: metres the car actually moved along the track direction. Not ds, which counts
+        # centerline metres and so pays more per metre driven on the inside of a turn: that made the policy
+        # hug the inside (left) wall and drive into boxes on that side (ppo_real1, sim and car, 2026-12-01).
+        driven = float(np.dot(self.sim.sim.state.standard_state[0][:2] - pos_before, direction))
         n_passed = 0
         if len(self.next_pass):
             passed = self.progress >= self.next_pass
@@ -271,7 +278,8 @@ class DriveEnv(gym.Env):
         # Clearance: lidar range minus the lidar-to-body distance per beam (the sim's own collision geometry).
         clearance = float(np.min(self.clean_scan - self.sim.sim.scan_cache[0].side_distances))
         info['clearance'], info['passed'] = clearance, n_passed
-        reward, info['reward_terms'] = compute_reward(ds, crashed, stuck, aeb_stage, info['ey'], self._half_width(),
+        info['driven'] = driven
+        reward, info['reward_terms'] = compute_reward(driven, crashed, stuck, aeb_stage, info['ey'], self._half_width(),
                                                       steer_change, clearance, n_passed, self.cfg.reward)
         info['steer'], info['speed_cmd'] = steer, speed           # what the policy asked for
         info['aeb_stage'] = aeb_stage                              # 0 none, 1 slow (0.85 m/s), 2 stop
@@ -338,6 +346,14 @@ class DriveEnv(gym.Env):
             'crashed': crashed,
             'x': float(st[0]), 'y': float(st[1]), 'yaw': float(st[4]),
         }
+
+    def _track_direction(self):
+        """Unit vector of the track direction (the driving direction) at the car's position along the lap."""
+        c = self.centerline
+        i = int(np.searchsorted(self.cum_len, self.s % self.lap_length, side='right') - 1) % len(c)
+        t = c[(i + 1) % len(c)] - c[i]
+        t = t / np.linalg.norm(t)
+        return -t if self.reverse else t
 
     def _half_width(self):
         """Half the track width at the car's position along the lap (wall clearance of the nearest centerline point)."""

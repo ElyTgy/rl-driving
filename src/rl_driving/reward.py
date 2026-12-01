@@ -1,6 +1,7 @@
 """The RL reward: what PPO maximises, one number per env step (26 ms).
 
-    r = progress                      metres driven along the lap this step, in the driving direction
+    r = progress                      metres the car moved along the track direction this step (not centerline
+                                      metres: those pay more on the inside of a turn, see below)
       + PASS         for each obstacle the car gets past (its position along the lap is crossed)
       - CRASH        if any part of the car touches a wall or box (the episode ends)
       - STUCK        if the AEB stopped the car for good (the episode ends)
@@ -11,8 +12,11 @@
       - STEER_CHANGE * |change of the steering action since the last step|   (action units, [-1, 1] = full lock)
 
 Why these sizes (the user's priorities: no crashes > complete laps > stay central):
-    - Progress is the main term: about +0.04 per step at 1.5 m/s, +22.8 per lap of the real track.
-      Its sign follows the driving direction, so turning around is punished by itself.
+    - Progress is the main term: about +0.026 per step at 1 m/s. Its sign follows the driving direction, so
+      turning around is punished by itself. It is the car's own movement along the track direction, so every
+      lane earns the same per metre driven. Measured along the centerline instead (until 2026-12-01), a
+      metre on the inside of a turn counted up to ~1.5x at the real track's ends: the policy learned to hug
+      the inside (left, counterclockwise) wall and then drove into boxes on that side.
     - PASS = 1 (~25 steps of progress) makes "get past the box" an explicit goal instead of a side effect.
     - CRASH = 20 > STUCK = 10. Head-on crashes can't happen on the car (the AEB stops it first), but
       clipping a box with the side or rear while swerving can: the AEB only sees +-135 deg ahead and its side
@@ -23,8 +27,9 @@ Why these sizes (the user's priorities: no crashes > complete laps > stay centra
     - CLEARANCE: a dense, early warning. Without it the policy only learns about an obstacle when the AEB
       fires or it crashes; this grows smoothly as anything (box or wall) comes within 25 cm of the body.
       At most 0.02 per step, half a step's progress, so it never outweighs driving on.
-    - CENTRE is deliberately tiny: even at the wall it costs 0.005 per step, ~1/8 of a step's progress, so
-      swerving around an obstacle for 2 s costs at most ~0.4. It only decides between equally good paths.
+    - CENTRE: 0.02 per step at the wall (~3/4 of a step's progress at 1 m/s), 0.005 halfway. Raised from 0.005
+      (2026-12-01): the car drove close to the left wall. Swerving around a box for 2 s costs ~0.4-0.8, less
+      than the pass bonus and far less than getting stuck, so avoiding still wins.
     - STEER_CHANGE discourages twitching (the proposal's lambda |delta steer|).
 Weights live in RewardWeights so they can be tuned and saved with each training run.
 """
@@ -40,7 +45,7 @@ class RewardWeights:
     aeb_stage_2: float = 0.1
     clearance: float = 0.02
     clearance_dist: float = 0.25   # m between the car's body and the nearest lidar hit
-    centre: float = 0.005
+    centre: float = 0.02
     steer_change: float = 0.01
 
 
