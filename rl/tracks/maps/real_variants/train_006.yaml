@@ -1,0 +1,6 @@
+image: train_006.png
+resolution: 0.025
+origin: [-6.1101, -2.5968, 0.0]
+negate: 0
+occupied_thresh: 0.65
+free_thresh: 0.196

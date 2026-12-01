@@ -1,0 +1,6 @@
+image: eval_003.png
+resolution: 0.025
+origin: [-6.6938, -2.5399, 0.0]
+negate: 0
+occupied_thresh: 0.65
+free_thresh: 0.196
