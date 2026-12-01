@@ -22,6 +22,8 @@ AEB:         the car's lidar emergency braking (rl_driving.aeb, a copy of the te
              (the user's choice: on the car someone has to pick it up).
 Obstacles:   each reset draws a random passable layout of boxes into the map (rl_driving.obstacles,
              DriveConfig.obstacles); the lidar sees them and hitting one is a crash. info['obstacles'].
+Steering:    optional fixed steering offset per episode (DriveConfig.steer_offset), like a servo centre that is
+             slightly off; the policy has to notice and correct it. Off by default.
 Lidar:       optional sensor errors (DriveConfig.lidar_noise, LidarNoise): noise, dropouts, calibration and
              mount errors, false short readings; off by default.
 Reward:      rl_driving.reward.compute_reward (progress, crash/stuck, AEB, centring, steering changes);
@@ -45,7 +47,7 @@ import numpy as np
 from scipy.ndimage import distance_transform_edt
 
 from .aeb import LidarAEB, apply_aeb
-from driving_common.preprocess import OBS_DIM, action_to_speed, action_to_steer, make_observation
+from driving_common.preprocess import OBS_DIM, STEER_MAX, action_to_speed, action_to_steer, make_observation
 from .obstacles import ObstacleConfig, island_pixel, place_boxes, rasterize
 from .reward import RewardWeights, compute_reward
 from .tracks import load_track
@@ -128,6 +130,8 @@ class DriveConfig:
     obstacles: ObstacleConfig = field(default_factory=ObstacleConfig)
     max_speed: float = None          # m/s cap on the commanded speed, like the ROS node's max_speed (None = no cap)
     lidar_noise: LidarNoise = field(default_factory=LidarNoise)
+    steer_offset: float = 0.0        # rad, each episode the steering is off by a fixed amount drawn from +-this
+                                     # (a servo centre that isn't quite straight); 0 = off
 
 
 class DriveEnv(gym.Env):
@@ -226,6 +230,7 @@ class DriveEnv(gym.Env):
 
         obs, *_ = self.sim.step(np.array([[0.0, v0]]))      # settle step (the reset scan is all zeros), holding v0
         self._draw_lidar_noise()
+        self.steer_offset = float(rng.uniform(-1, 1) * self.cfg.steer_offset) if self.cfg.steer_offset else 0.0
         self._read(obs)
         self.prev_obs_scan = self.obs_scan
         self.s = self._frenet()[0]
@@ -249,7 +254,9 @@ class DriveEnv(gym.Env):
         sent_steer, sent_speed = apply_aeb(aeb_stage, steer, speed)
         pos_before = self.sim.sim.state.standard_state[0][:2].copy()
         direction = self._track_direction()
-        obs, _, _, _, _ = self.sim.step(np.array([[sent_steer, sent_speed]]))
+        # The steering offset applies to every command the car gets, the AEB's too (it is in the servo).
+        wheel_steer = float(np.clip(sent_steer + self.steer_offset, -STEER_MAX, STEER_MAX))
+        obs, _, _, _, _ = self.sim.step(np.array([[wheel_steer, sent_speed]]))
         self.prev_obs_scan = self.obs_scan
         self._read(obs)
         self.steps += 1
