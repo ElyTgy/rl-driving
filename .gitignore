@@ -46,3 +46,8 @@ dist/
 # --- colcon build outputs (only build/ is listed above) ---
 install/
 log/
+
+# --- local-only files (kept out of the repo on purpose): RL scripts and the track sketch photo ---
+rl/make_real_track.py
+rl/check_track.py
+IMG_1942.HEIC
