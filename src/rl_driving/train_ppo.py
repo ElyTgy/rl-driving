@@ -25,6 +25,7 @@ Reading the log (progress.csv / printed tables), per update:
                                                  than a constant); should rise during warm-up
     train/approx_kl, train/clip_fraction         how much an update changed the policy; small is careful
     train/std                                    exploration noise (starts at 0.22)
+    anchor/steer_diff                            mean |steering - the anchor policy's| on real car scans (with --bc-anchor)
 
 Usage (from the repo root, sim venv):
     nice ~/sim_ws/.venv/bin/python src/rl_driving/train_ppo.py --name first_run [--steps 200000 --warmup 50000 --n-envs 8]
@@ -48,7 +49,8 @@ from stable_baselines3.common.logger import configure  # noqa: E402
 from stable_baselines3.common.vec_env import VecMonitor  # noqa: E402
 
 from rl_driving.env import DriveConfig, DriveEnv, LidarNoise, default_train_maps, real_track_maps  # noqa: E402
-from rl_driving.policy import export_numpy, load_bc, policy_kwargs  # noqa: E402
+from driving_common.numpy_policy import NumpyPolicy  # noqa: E402
+from rl_driving.policy import BCAnchor, export_numpy, load_bc, policy_kwargs  # noqa: E402
 from rl_driving.vec_env import BatchedSubprocVecEnv  # noqa: E402
 
 
@@ -95,8 +97,9 @@ class EpisodeStats(BaseCallback):
     """Logs how finished episodes ended (crash / stuck / time limit), their laps and AEB use, and saves
     the model and the exported actor every `save_every` steps."""
 
-    def __init__(self, out_dir, save_every):
+    def __init__(self, out_dir, save_every, anchor=None):
         super().__init__()
+        self.anchor = anchor
         self.out_dir, self.save_every, self.next_save = out_dir, save_every, save_every
         self.ends, self.laps, self.aeb = [], [], []
         self.aeb_steps = np.zeros(3)
@@ -124,6 +127,9 @@ class EpisodeStats(BaseCallback):
         if total:
             self.logger.record('episode/aeb1_steps', self.aeb_steps[1] / total)
             self.logger.record('episode/aeb2_steps', self.aeb_steps[2] / total)
+        if self.anchor is not None:
+            for k, v in self.anchor.drift().items():
+                self.logger.record(f'anchor/{k}', v)
         self.logger.record('train/actor_frozen', int(not self.model.policy.action_net.weight.requires_grad))
         self.ends, self.laps, self.aeb_steps = [], [], np.zeros(3)
 
@@ -148,6 +154,12 @@ def main():
     parser.add_argument('--max-speed', type=float, help='cap the commanded speed (m/s) like the car node\'s max_speed')
     parser.add_argument('--steer-delay', default='0', help='steering delay in env steps (26 ms each); a comma list '
                         '(e.g. 0,2,4) gives each env one of them at random')
+    parser.add_argument('--bc-anchor', type=float, default=0.0, metavar='COEF',
+                        help='keep the actor close to --anchor-policy on real car scans with this weight (0 = off)')
+    parser.add_argument('--anchor-policy', default=os.path.join(REPO_DIR, 'checkpoints', 'bc_v2.npz'),
+                        help='the policy to stay close to (default: the original BC model)')
+    parser.add_argument('--anchor-data', default=os.path.join(REPO_DIR, 'processed', 'bc_v2_folds.npz'),
+                        help='real car observations (X) for the anchor, built by src/bc_driving/build_dataset.py')
     parser.add_argument('--steps', type=int, default=200_000, help='PPO steps after the warm-up')
     parser.add_argument('--warmup', type=int, default=50_000, help='critic-only steps at the start (actor frozen)')
     parser.add_argument('--workers', type=int, default=8, help='worker processes')
@@ -185,7 +197,12 @@ def main():
                 target_kl=args.target_kl, seed=args.seed, device='cpu', verbose=0)
     load_bc(model.policy, args.bc)
     model.set_logger(configure(out_dir, ['stdout', 'csv']))
-    stats = EpisodeStats(out_dir, args.save_every)
+    anchor = None
+    if args.bc_anchor > 0:
+        anchor = BCAnchor(model.policy, np.load(args.anchor_data)['X'], NumpyPolicy.load(args.anchor_policy),
+                          args.bc_anchor, max_grad_norm=model.max_grad_norm, seed=args.seed)
+        print(f'BC anchor: weight {args.bc_anchor}, {len(anchor.obs)} real observations, start drift {anchor.drift()}')
+    stats = EpisodeStats(out_dir, args.save_every, anchor)
 
     t0 = time.perf_counter()
     if args.warmup > 0:

@@ -80,3 +80,50 @@ def mean_action(policy, obs):
     with torch.no_grad():
         dist = policy.get_distribution(torch.as_tensor(np.asarray(obs, dtype=np.float32)))
         return dist.distribution.mean.cpu().numpy()
+
+
+class BCAnchor:
+    """Keeps the actor close to a BC policy on real car observations, during PPO training.
+
+    Why: PPO only limits how far each single update moves the policy. Over thousands of updates it can drift far
+    from bc_v2, and on the car (ppo_car3, 2026-12-01) that drift showed up as steering hard into the left wall,
+    on real scans that look a bit different from the sim's. Here every PPO gradient step also gets the gradient
+    of   coef * mean((actor mean(X) - anchor(X))^2)   over a random batch of X = real observations recorded on the
+    car, and anchor = the BC policy's outputs on them. So on what the car actually sees, the policy stays near
+    BC, while in situations the recordings never contain (other start poses, obstacle layouts, clockwise) RL is
+    free to change it.
+
+    How: wraps policy.optimizer.step, so the anchor's gradient is added to PPO's own before each step (then the
+    total is clipped to max_grad_norm, as PPO does). Nothing happens while the actor is frozen (critic warm-up).
+    drift() reports how far the policy is from the anchor on all the real observations.
+    """
+
+    def __init__(self, policy, obs, anchor_policy, coef, batch_size=1024, max_grad_norm=0.5, seed=0):
+        self.policy, self.coef, self.batch_size, self.max_grad_norm = policy, coef, batch_size, max_grad_norm
+        obs = np.asarray(obs, dtype=np.float32)
+        self.obs = torch.as_tensor(obs)
+        self.target = torch.as_tensor(anchor_policy(obs).astype(np.float32))
+        self.rng = np.random.default_rng(seed)
+        self._optimizer_step = policy.optimizer.step
+        policy.optimizer.step = self.step
+
+    def actor_mean(self, obs):
+        features = self.policy.extract_features(obs, self.policy.pi_features_extractor)
+        return self.policy.action_net(self.policy.mlp_extractor.forward_actor(features))
+
+    def step(self, *args, **kwargs):
+        if self.coef > 0 and self.policy.action_net.weight.requires_grad:
+            idx = torch.as_tensor(self.rng.integers(0, len(self.obs), self.batch_size))
+            loss = self.coef * ((self.actor_mean(self.obs[idx]) - self.target[idx]) ** 2).mean()
+            loss.backward()
+            nn.utils.clip_grad_norm_(self.policy.parameters(), self.max_grad_norm)
+        return self._optimizer_step(*args, **kwargs)
+
+    def drift(self):
+        """{'steer_diff', 'speed_diff'}: mean |policy - anchor| in action units on all the real observations
+        (clipped to [-1, 1] like the car), and 'mse' (unclipped, what the anchor loss sees)."""
+        with torch.no_grad():
+            mean = self.actor_mean(self.obs)
+        diff = (mean.clamp(-1, 1) - self.target.clamp(-1, 1)).abs().mean(0).numpy()
+        return {'steer_diff': float(diff[0]), 'speed_diff': float(diff[1]),
+                'mse': float(((mean - self.target) ** 2).mean())}
