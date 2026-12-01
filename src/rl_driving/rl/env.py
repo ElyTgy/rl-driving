@@ -30,7 +30,7 @@ f1tenth_gym details handled here (found while building the maps, see CLAUDE.md):
     - the sim's own random reset can put the car outside the track: start poses come from the centerline.
     - the sim detects collisions only along lidar beams (a beam shorter than the lidar-to-body distance).
       The lidar covers +-135 deg, so the rear end and the back of each side are never checked: 46% of the
-      car's outline with LIDAR_X = 0.104. A policy could learn to clip walls with the back of the car.
+      car's outline with LIDAR_X = 0.1. A policy could learn to clip walls with the back of the car.
       So the env also checks the whole outline against the map (_body_hits_wall); either one is a crash.
 """
 import copy
@@ -55,9 +55,10 @@ SUBSTEPS = 4          # physics steps per env step (6.5 ms each)
 N_BEAMS = 1081        # lidar like the car: -135..+135 deg, 30 m
 LIDAR_RANGE = 30.0
 # Lidar position ahead of the sim's reference point. The ST model's pose is the centre of mass, which is
-# lr = 0.171 m ahead of the rear axle. The standard F1TENTH lidar sits 0.275 m ahead of the rear axle
-# (not yet measured on our car), so 0.275 - 0.171 = 0.104 m ahead of the centre of mass.
-LIDAR_X = 0.104
+# lr = 0.17145 m ahead of the rear axle. The official F1TENTH bringup (f1tenth_system, f1tenth_stack/launch/
+# bringup_launch.py) puts the laser 0.27 m ahead of base_link = the rear axle; NOT yet measured on our car.
+LIDAR_FROM_REAR_AXLE = 0.27
+LIDAR_X = LIDAR_FROM_REAR_AXLE - 0.17145      # 0.099 m
 STOPPED_SPEED = 0.05  # m/s, below this the car counts as stopped (for "stuck behind the AEB")
 
 
@@ -88,6 +89,7 @@ class DriveConfig:
     aeb: bool = True                 # apply the car's lidar AEB (as on the car with the safety stack on)
     reward: RewardWeights = field(default_factory=RewardWeights)
     obstacles: ObstacleConfig = field(default_factory=ObstacleConfig)
+    max_speed: float = None          # m/s cap on the commanded speed, like the ROS node's max_speed (None = no cap)
 
 
 class DriveEnv(gym.Env):
@@ -155,6 +157,11 @@ class DriveEnv(gym.Env):
             self.sim.sim.set_map(m.track)
             m.boxes_drawn = False
         self.wall_map = (blocked, m.resolution, m.origin)
+        # Where each box is along the lap, as distance ahead of the start in the driving direction: passing it
+        # earns the PASS reward (and again one lap later).
+        lap = cum_len[-1]
+        self.next_pass = np.array([((cum_len[int(np.argmin(np.hypot(*(centerline - b[:2]).T)))] - s0)
+                                    * (-1.0 if self.reverse else 1.0)) % lap for b in self.boxes])
 
         self.sim.reset(options={'poses': np.array([[x, y, yaw]])})
 
@@ -177,6 +184,8 @@ class DriveEnv(gym.Env):
         # The AEB judges the same scan the policy just acted on (on the car both nodes get each scan),
         # and the arbiter replaces the policy's command while it fires.
         aeb_stage = self.aeb.update(self.scan, self.speed) if self.cfg.aeb else 0
+        if self.cfg.max_speed is not None:
+            speed = min(speed, self.cfg.max_speed)
         sent_steer, sent_speed = apply_aeb(aeb_stage, steer, speed)
         obs, _, _, _, _ = self.sim.step(np.array([[sent_steer, sent_speed]]))
         self.prev_scan = self.scan
@@ -188,6 +197,11 @@ class DriveEnv(gym.Env):
         ds = -ds if self.reverse else ds
         self.s = s_new
         self.progress += ds
+        n_passed = 0
+        if len(self.next_pass):
+            passed = self.progress >= self.next_pass
+            n_passed = int(passed.sum())
+            self.next_pass[passed] += self.lap_length
 
         crashed = bool(obs['agent_0']['collision']) or self._body_hits_wall()
         # Stuck: the AEB judged this step's scan at (almost) zero speed and stopped the car again.
@@ -199,8 +213,11 @@ class DriveEnv(gym.Env):
         # Steering change of the policy's own action (not of what the AEB sent), 0 on the first step.
         steer_change = 0.0 if self.prev_steer_action is None else abs(float(action[0]) - self.prev_steer_action)
         self.prev_steer_action = float(action[0])
-        reward, info['reward_terms'] = compute_reward(ds, crashed or stuck, aeb_stage, info['ey'],
-                                                      self._half_width(), steer_change, self.cfg.reward)
+        # Clearance: lidar range minus the lidar-to-body distance per beam (the sim's own collision geometry).
+        clearance = float(np.min(self.scan - self.sim.sim.scan_cache[0].side_distances))
+        info['clearance'], info['passed'] = clearance, n_passed
+        reward, info['reward_terms'] = compute_reward(ds, crashed, stuck, aeb_stage, info['ey'], self._half_width(),
+                                                      steer_change, clearance, n_passed, self.cfg.reward)
         info['steer'], info['speed_cmd'] = steer, speed           # what the policy asked for
         info['aeb_stage'] = aeb_stage                              # 0 none, 1 slow (0.85 m/s), 2 stop
         return self._observation(), reward, terminated, truncated, info

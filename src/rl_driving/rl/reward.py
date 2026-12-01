@@ -1,25 +1,31 @@
 """The RL reward: what PPO maximises, one number per env step (26 ms).
 
     r = progress                      metres driven along the lap this step, in the driving direction
-      - FAIL         if crashed or stuck behind the AEB (the episode also ends)
+      + PASS         for each obstacle the car gets past (its position along the lap is crossed)
+      - CRASH        if any part of the car touches a wall or box (the episode ends)
+      - STUCK        if the AEB stopped the car for good (the episode ends)
       - AEB_STAGE_1  per step while the AEB slows the car down
       - AEB_STAGE_2  per step while the AEB stops the car
+      - CLEARANCE * (1 - c / CLEARANCE_DIST)   while the closest thing is c < CLEARANCE_DIST from the car's body
       - CENTRE * (ey / half_width)^2  ey = sideways offset from the centerline, half_width = half the track width there
       - STEER_CHANGE * |change of the steering action since the last step|   (action units, [-1, 1] = full lock)
 
 Why these sizes (the user's priorities: no crashes > complete laps > stay central):
     - Progress is the main term: about +0.04 per step at 1.5 m/s, +22.8 per lap of the real track.
       Its sign follows the driving direction, so turning around is punished by itself.
-    - FAIL = 10 is ~250 steps (~6.5 s) of full-speed progress. PPO's discount (gamma ~0.99, i.e. it looks
-      ~100 steps / ~4 m ahead) means a crash is worth far more than any shortcut it could buy. A crash also
-      ends the episode, so every metre after it is lost too. Stuck counts exactly as a crash (user's choice).
+    - PASS = 1 (~25 steps of progress) makes "get past the box" an explicit goal instead of a side effect.
+    - CRASH = 20 > STUCK = 10. Head-on crashes can't happen on the car (the AEB stops it first), but
+      clipping a box with the side or rear while swerving can: the AEB only sees +-135 deg ahead and its side
+      thresholds are small. With equal penalties (first runs) the policy traded AEB stops for clipping.
+      Both still end the episode, so every metre after it is lost too.
     - AEB: stage 1 already forces 0.85 m/s (less progress); the penalty makes "don't make the brake fire"
       explicit. Stage 2 costs 5x more (it stops the car and is one step from stuck).
+    - CLEARANCE: a dense, early warning. Without it the policy only learns about an obstacle when the AEB
+      fires or it crashes; this grows smoothly as anything (box or wall) comes within 25 cm of the body.
+      At most 0.02 per step, half a step's progress, so it never outweighs driving on.
     - CENTRE is deliberately tiny: even at the wall it costs 0.005 per step, ~1/8 of a step's progress, so
-      swerving around an obstacle for 2 s costs at most ~0.4, far less than one AEB stop or a crash. It only
-      decides between paths that are otherwise equally safe and fast.
-    - STEER_CHANGE discourages twitching (the proposal's lambda |delta steer|). bc_v2's normal steering
-      jitter costs ~0.001 per step.
+      swerving around an obstacle for 2 s costs at most ~0.4. It only decides between equally good paths.
+    - STEER_CHANGE discourages twitching (the proposal's lambda |delta steer|).
 Weights live in RewardWeights so they can be tuned and saved with each training run.
 """
 from dataclasses import dataclass
@@ -27,20 +33,28 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class RewardWeights:
-    fail: float = 10.0
+    crash: float = 20.0
+    stuck: float = 10.0
+    passed: float = 1.0
     aeb_stage_1: float = 0.02
     aeb_stage_2: float = 0.1
+    clearance: float = 0.02
+    clearance_dist: float = 0.25   # m between the car's body and the nearest lidar hit
     centre: float = 0.005
     steer_change: float = 0.01
 
 
-def compute_reward(ds, failed, aeb_stage, ey, half_width, steer_change, w=RewardWeights()):
-    """Reward for one step and its terms (dict, for logging). ds in m (driving direction), failed = crashed
-    or stuck, aeb_stage 0/1/2, ey and half_width in m, steer_change = |steering action - previous one|."""
+def compute_reward(ds, crashed, stuck, aeb_stage, ey, half_width, steer_change, clearance, n_passed,
+                   w=RewardWeights()):
+    """Reward for one step and its terms (dict, for logging). ds in m (driving direction), aeb_stage 0/1/2,
+    ey and half_width in m, steer_change = |steering action - previous one|, clearance = m from the car's
+    body to the nearest lidar hit, n_passed = obstacles passed this step."""
     terms = {
         'progress': float(ds),
-        'fail': -w.fail if failed else 0.0,
+        'passed': w.passed * n_passed,
+        'fail': -w.crash if crashed else -w.stuck if stuck else 0.0,
         'aeb': -(w.aeb_stage_2 if aeb_stage == 2 else w.aeb_stage_1 if aeb_stage == 1 else 0.0),
+        'clearance': -w.clearance * max(0.0, 1.0 - max(clearance, 0.0) / w.clearance_dist),
         'centre': -w.centre * min(float(ey / half_width) ** 2, 1.0),
         'steer': -w.steer_change * steer_change,
     }

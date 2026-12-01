@@ -30,6 +30,7 @@ import numpy as np
 REPO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO_DIR, 'src'))
 from rl_driving.numpy_policy import NumpyPolicy  # noqa: E402
+from rl_driving.preprocess import speed_to_action  # noqa: E402
 from rl_driving.rl.env import DT, MAPS_DIR, DriveConfig, DriveEnv, map_paths  # noqa: E402
 from rl_driving.rl.obstacles import ObstacleConfig, place_boxes  # noqa: E402
 
@@ -67,9 +68,11 @@ def build_episodes(env):
 _env, _policy = None, None
 
 
-def _init_worker(policy_path):
-    global _env, _policy
-    _env = DriveEnv(DriveConfig(maps=[(p, 1.0) for p in eval_maps()], episode_seconds=EPISODE_SECONDS))
+def _init_worker(policy_path, steer_delay, max_speed=None):
+    global _env, _policy, _max_speed_action
+    _max_speed_action = None if max_speed is None else float(speed_to_action(max_speed))
+    _env = DriveEnv(DriveConfig(maps=[(p, 1.0) for p in eval_maps()], episode_seconds=EPISODE_SECONDS,
+                                steer_delay_steps=steer_delay))
     _policy = NumpyPolicy.load(policy_path)
 
 
@@ -81,7 +84,10 @@ def run_episode(ep):
     speeds, offsets = [], []
     done = False
     while not done:
-        obs, reward, terminated, truncated, info = env.step(_policy(obs))
+        action = np.array(_policy(obs), dtype=np.float32)
+        if _max_speed_action is not None:                 # like the ROS node's max_speed cap
+            action[1] = min(action[1], _max_speed_action)
+        obs, reward, terminated, truncated, info = env.step(action)
         done = terminated or truncated
         steps += 1
         ret += reward
@@ -121,6 +127,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('policy', help='exported policy (.npz, NumpyPolicy format)')
     parser.add_argument('--workers', type=int, default=min(8, os.cpu_count() or 1))
+    parser.add_argument('--steer-delay', type=int, default=0, help='steering delay in env steps (26 ms each)')
+    parser.add_argument('--max-speed', type=float, help='cap the speed (m/s) like the ROS node\'s max_speed')
     parser.add_argument('--out', help='JSON results (default checkpoints/eval/<policy name>.json)')
     args = parser.parse_args()
     out = args.out or os.path.join(REPO_DIR, 'checkpoints', 'eval',
@@ -128,7 +136,7 @@ def main():
 
     episodes = build_episodes(DriveEnv(DriveConfig(maps=[(p, 1.0) for p in eval_maps()])))
     t0 = time.perf_counter()
-    with Pool(args.workers, initializer=_init_worker, initargs=(os.path.abspath(args.policy),)) as pool:
+    with Pool(args.workers, initializer=_init_worker, initargs=(os.path.abspath(args.policy), args.steer_delay, args.max_speed)) as pool:
         rows = pool.map(run_episode, episodes, chunksize=1)
     print(f'{len(rows)} episodes of {EPISODE_SECONDS:.0f} s in {time.perf_counter() - t0:.0f} s '
           f'({args.workers} workers), policy {args.policy}\n')

@@ -6,7 +6,7 @@ draws a new random layout, so the policy has to react to what the lidar shows, n
 A layout (place_boxes):
     - with probability `prob` the episode gets obstacles at all; then 1..max boxes, max = one per
       `metres_per_box` of lap (real track 22.8 m -> up to 4)
-    - each box: a rectangle with sides `size` (m), random rotation, centred at a random point of the track
+    - each box: a rectangle with sides `size_long` x `size_short` (m), random rotation, centred at a random point of the track
       (random distance along the lap, random sideways position anywhere across the track, so some boxes
       touch a wall and some sit in the middle)
     - with probability `slalom_prob` a box gets a partner `slalom_gap` further along on the other side
@@ -36,7 +36,9 @@ PASS_RADIUS = CAR_HALF_WIDTH + PASS_MARGIN   # gaps narrower than 2 x 0.305 = 0.
 class ObstacleConfig:
     prob: float = 0.8              # share of episodes with obstacles
     metres_per_box: float = 6.0    # at most one box per this many metres of lap
-    size: tuple = (0.2, 0.5)       # m, range of each side of a box
+    # Box sides (user, 2026-12-01): 30-60 cm each, independently (so squares and oblong boxes).
+    size_long: tuple = (0.30, 0.60)  # m, one side
+    size_short: tuple = (0.30, 0.60) # m, the other side
     slalom_prob: float = 0.3       # chance that a box gets a partner on the other side
     slalom_gap: tuple = (2.0, 3.5) # m along the lap between slalom partners
     min_spacing: float = 2.0       # m along the lap between any two boxes
@@ -82,7 +84,7 @@ def place_boxes(rng, cfg, centerline, cum_len, half_widths, s0, reverse, blocked
                 lateral = rng.uniform(-hw, hw)
                 side = np.sign(lateral) or 1.0
             x, y = p + lateral * left
-            boxes.append((float(x), float(y), float(rng.uniform(*cfg.size)), float(rng.uniform(*cfg.size)),
+            boxes.append((float(x), float(y), float(rng.uniform(*cfg.size_long)), float(rng.uniform(*cfg.size_short)),
                           float(rng.uniform(0, np.pi))))
         if is_passable(blocked | rasterize(boxes, blocked.shape, resolution, origin), resolution, island):
             return boxes

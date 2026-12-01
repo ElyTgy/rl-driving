@@ -45,14 +45,21 @@ sys.path.insert(0, os.path.join(REPO_DIR, 'src'))
 from stable_baselines3 import PPO  # noqa: E402
 from stable_baselines3.common.callbacks import BaseCallback  # noqa: E402
 from stable_baselines3.common.logger import configure  # noqa: E402
-from stable_baselines3.common.vec_env import SubprocVecEnv, VecMonitor  # noqa: E402
+from stable_baselines3.common.vec_env import VecMonitor  # noqa: E402
 
 from rl_driving.rl.env import DriveConfig, DriveEnv  # noqa: E402
 from rl_driving.rl.policy import export_numpy, load_bc, policy_kwargs  # noqa: E402
+from rl_driving.rl.vec_env import BatchedSubprocVecEnv  # noqa: E402
+
+
+STEER_DELAYS = [0]   # set from --steer-delay in main (module level so the worker processes get it)
+MAX_SPEED = None     # set from --max-speed in main
 
 
 def make_env():
-    return DriveEnv(DriveConfig())
+    """One env; its steering delay is drawn once from STEER_DELAYS, so the envs train on a mix of delays."""
+    delay = int(np.random.default_rng().choice(STEER_DELAYS))
+    return DriveEnv(DriveConfig(steer_delay_steps=delay, max_speed=MAX_SPEED))
 
 
 def actor_parameters(policy):
@@ -110,11 +117,16 @@ def save(model, out_dir, tag):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--name', required=True, help='run name: output goes to checkpoints/rl/<name>/')
-    parser.add_argument('--bc', default=os.path.join(REPO_DIR, 'checkpoints', 'bc_v2.npz'))
+    parser.add_argument('--bc', default=os.path.join(REPO_DIR, 'checkpoints', 'bc_v2.npz'),
+                        help='starting actor (.npz): bc_v2 or an earlier run\'s policy_*.npz')
+    parser.add_argument('--max-speed', type=float, help='cap the commanded speed (m/s) like the car node\'s max_speed')
+    parser.add_argument('--steer-delay', default='0', help='steering delay in env steps (26 ms each); a comma list '
+                        '(e.g. 0,2,4) gives each env one of them at random')
     parser.add_argument('--steps', type=int, default=200_000, help='PPO steps after the warm-up')
     parser.add_argument('--warmup', type=int, default=50_000, help='critic-only steps at the start (actor frozen)')
-    parser.add_argument('--n-envs', type=int, default=8)
-    parser.add_argument('--n-steps', type=int, default=512, help='steps per env per update (x n-envs = batch)')
+    parser.add_argument('--workers', type=int, default=8, help='worker processes')
+    parser.add_argument('--envs-per-worker', type=int, default=2)
+    parser.add_argument('--n-steps', type=int, default=256, help='steps per env per update (x envs = batch)')
     parser.add_argument('--batch-size', type=int, default=1024, help='minibatch size')
     parser.add_argument('--epochs', type=int, default=10, help='passes over each batch per update')
     parser.add_argument('--lr', type=float, default=1e-4)
@@ -132,10 +144,14 @@ def main():
         sys.exit(f'{out_dir} exists; pick another --name')
     os.makedirs(out_dir)
     torch.set_num_threads(2)
+    global STEER_DELAYS, MAX_SPEED
+    MAX_SPEED = args.max_speed
+    STEER_DELAYS = [int(d) for d in args.steer_delay.split(',')]
     with open(os.path.join(out_dir, 'config.json'), 'w') as f:
-        json.dump({'args': vars(args), 'env': dataclasses.asdict(DriveConfig())}, f, indent=1, default=str)
+        json.dump({'args': vars(args), 'env': dataclasses.asdict(DriveConfig())}, f,
+                  indent=1, default=str)
 
-    venv = VecMonitor(SubprocVecEnv([make_env] * args.n_envs))
+    venv = VecMonitor(BatchedSubprocVecEnv(make_env, args.workers, args.envs_per_worker, start_method='fork'))
     venv.seed(args.seed)
     model = PPO('MlpPolicy', venv, policy_kwargs=policy_kwargs(args.bc), learning_rate=args.lr,
                 n_steps=args.n_steps, batch_size=args.batch_size, n_epochs=args.epochs, gamma=args.gamma,
@@ -160,7 +176,9 @@ def main():
 
     if not args.no_eval:
         subprocess.run([sys.executable, '-W', 'ignore', os.path.join(REPO_DIR, 'rl', 'eval_policy.py'),
-                        os.path.join(out_dir, 'policy_final.npz'), '--out', os.path.join(out_dir, 'eval.json')],
+                        os.path.join(out_dir, 'policy_final.npz'), '--out', os.path.join(out_dir, 'eval.json'),
+                        '--steer-delay', str(max(STEER_DELAYS))]
+                       + (['--max-speed', str(args.max_speed)] if args.max_speed else []),
                        check=True)
 
 
