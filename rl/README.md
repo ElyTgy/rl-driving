@@ -19,4 +19,15 @@ versions and the install command. A matplotlib warning about `Axes3D` is harmles
 
 Reading maps (`load_track`, `read_map`) is in `src/rl_driving/rl/tracks.py`, so the env can import it.
 
-The rest (env, reward, obstacles, evaluation, PPO) is built step by step.
+Library code in `src/rl_driving/rl/`:
+- `env.py`: `DriveEnv`, the gymnasium environment PPO trains in (same observation and action mapping as
+  BC and the car, the car's AEB, random obstacles, crash = any body contact).
+- `reward.py`: the reward and its weights. `obstacles.py`: random box layouts.
+- `policy.py`: the PPO actor-critic started from the BC weights, and the export back to `.npz`.
+- `src/rl_driving/aeb.py`: a copy of the car's lidar AEB (safety_node + drive_arbiter).
+
+Scripts:
+- `eval_policy.py <policy.npz>`: a fixed set of 106 seeded episodes (real track both directions, with and
+  without obstacles, plus held-out maps). Results in `checkpoints/eval/<name>.json`.
+
+Training (PPO) is next.

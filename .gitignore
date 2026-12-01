@@ -53,4 +53,5 @@ rl/tracks/check_track.py
 rl/check_env.py
 rl/check_reward.py
 rl/check_obstacles.py
+rl/check_policy.py
 IMG_1942.HEIC
