@@ -50,4 +50,5 @@ log/
 # --- local-only files (kept out of the repo on purpose): RL scripts and the track sketch photo ---
 rl/tracks/make_real_track.py
 rl/tracks/check_track.py
+rl/check_env.py
 IMG_1942.HEIC
