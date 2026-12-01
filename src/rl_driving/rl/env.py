@@ -19,6 +19,8 @@ AEB:         the car's lidar emergency braking (rl_driving.aeb, a copy of the te
              Stuck: stage 2 firing while the car is already stopped can never clear (the command stays (0, 0),
              so the scan and the speed never change), so the episode ends there, as a failure like a crash
              (the user's choice: on the car someone has to pick it up).
+Obstacles:   each reset draws a random passable layout of boxes into the map (rl_driving.rl.obstacles,
+             DriveConfig.obstacles); the lidar sees them and hitting one is a crash. info['obstacles'].
 Reward:      rl_driving.rl.reward.compute_reward (progress, crash/stuck, AEB, centring, steering changes);
              its terms are in info['reward_terms'].
 
@@ -31,6 +33,7 @@ f1tenth_gym details handled here (found while building the maps, see CLAUDE.md):
       car's outline with LIDAR_X = 0.104. A policy could learn to clip walls with the back of the car.
       So the env also checks the whole outline against the map (_body_hits_wall); either one is a crash.
 """
+import copy
 import os
 from dataclasses import dataclass, field
 
@@ -40,6 +43,7 @@ from scipy.ndimage import distance_transform_edt
 
 from ..aeb import LidarAEB, apply_aeb
 from ..preprocess import OBS_DIM, action_to_speed, action_to_steer, make_observation
+from .obstacles import ObstacleConfig, island_pixel, place_boxes, rasterize
 from .reward import RewardWeights, compute_reward
 from .tracks import load_track
 
@@ -83,6 +87,7 @@ class DriveConfig:
     steer_delay_steps: int = 0       # steering delay in env steps (domain randomization, step 10)
     aeb: bool = True                 # apply the car's lidar AEB (as on the car with the safety stack on)
     reward: RewardWeights = field(default_factory=RewardWeights)
+    obstacles: ObstacleConfig = field(default_factory=ObstacleConfig)
 
 
 class DriveEnv(gym.Env):
@@ -99,7 +104,7 @@ class DriveEnv(gym.Env):
         self.observation_space = gym.spaces.Box(-np.inf, np.inf, shape=(OBS_DIM,), dtype=np.float32)
         self.action_space = gym.spaces.Box(-1.0, 1.0, shape=(2,), dtype=np.float32)
         self.max_steps = int(round(self.cfg.episode_seconds / DT))
-        self._sims = {}        # yaml path -> (F110Env, centerline, cumulative length, walls, half widths); built on first use
+        self._sims = {}        # yaml path -> MapData; built on first use
         self.sim = None
         self.body_outline = car_outline()
         self.aeb = LidarAEB()
@@ -108,12 +113,14 @@ class DriveEnv(gym.Env):
 
     def reset(self, seed=None, options=None):
         """options (all optional, for evaluation): 'map' (yaml path), 'reverse' (bool), 's0' (start
-        position along the centerline in metres), 'noise' (False = exactly on the centerline)."""
+        position along the centerline in metres), 'noise' (False = exactly on the centerline),
+        'obstacles' (list of boxes (x, y, length, width, yaw) to use instead of a random layout; [] = none)."""
         super().reset(seed=seed)
         options = options or {}
         rng = self.np_random
         path = options.get('map') or self.map_paths[rng.choice(len(self.map_paths), p=self.map_weights)]
-        self.sim, centerline, cum_len, self.wall_map, self.half_widths = self._get_sim(path)
+        m = self._get_sim(path)
+        self.sim, centerline, cum_len, self.half_widths = m.env, m.centerline, m.cum_len, m.half_widths
         self.cum_len = cum_len
         self.map_path = path
         self.reverse = bool(options.get('reverse', rng.random() < self.cfg.reverse_prob))
@@ -129,6 +136,26 @@ class DriveEnv(gym.Env):
         lateral = rng.uniform(-1, 1) * self.cfg.start_lateral if noise else 0.0
         yaw += (np.pi if self.reverse else 0.0) + (rng.uniform(-1, 1) * self.cfg.start_heading if noise else 0.0)
         x, y = p + lateral * left
+
+        # Obstacles: draw this episode's boxes into the map (or restore the empty map).
+        if 'obstacles' in options:
+            self.boxes = [tuple(b) for b in options['obstacles']]
+        else:
+            self.boxes = place_boxes(rng, self.cfg.obstacles, centerline, cum_len, m.half_widths, s0, self.reverse,
+                                     m.blocked, m.resolution, m.origin, m.island)
+        blocked = m.blocked
+        if self.boxes:
+            box_mask = rasterize(self.boxes, m.blocked.shape, m.resolution, m.origin)
+            blocked = m.blocked | box_mask
+            track = copy.copy(m.track)
+            track.occupancy_map = np.where(box_mask, 0.0, m.track.occupancy_map).astype(np.float32)
+            self.sim.sim.set_map(track)
+            m.boxes_drawn = True
+        elif m.boxes_drawn:
+            self.sim.sim.set_map(m.track)
+            m.boxes_drawn = False
+        self.wall_map = (blocked, m.resolution, m.origin)
+
         self.sim.reset(options={'poses': np.array([[x, y, yaw]])})
 
         obs, *_ = self.sim.step(np.array([[0.0, 0.0]]))     # settle step: the reset scan is all zeros
@@ -141,6 +168,7 @@ class DriveEnv(gym.Env):
         self.prev_steer_action = None
         info = self._info(crashed=False, ds=0.0)
         info['stuck'] = False
+        info['obstacles'] = list(self.boxes)
         return self._observation(), info
 
     def step(self, action):
@@ -224,21 +252,36 @@ class DriveEnv(gym.Env):
         return bool(not inside.all() or blocked[row, col].any())
 
     def _get_sim(self, path):
-        """The f1tenth_gym simulator for one map, built the first time the map is used and then kept."""
+        """Everything the env needs about one map (MapData), built the first time the map is used and then kept."""
         if path not in self._sims:
             track = load_track(path)
             centerline = np.loadtxt(os.path.splitext(path)[0] + '_centerline.csv', delimiter=',', skiprows=1)
             seg = np.linalg.norm(np.diff(np.vstack([centerline, centerline[:1]]), axis=0), axis=1)
             cum_len = np.r_[0.0, np.cumsum(seg)]
-            wall_map = (track.occupancy_map == 0, track.spec.resolution, track.spec.origin[:2])  # row 0 = bottom
+            blocked = track.occupancy_map == 0                                  # row 0 = bottom
+            resolution, origin = track.spec.resolution, tuple(track.spec.origin[:2])
             # Half width along the centerline: distance from each centerline point to the nearest wall.
-            clearance = distance_transform_edt(~wall_map[0]) * track.spec.resolution
-            col = np.clip(((centerline[:, 0] - wall_map[2][0]) / wall_map[1]).astype(int), 0, clearance.shape[1] - 1)
-            row = np.clip(((centerline[:, 1] - wall_map[2][1]) / wall_map[1]).astype(int), 0, clearance.shape[0] - 1)
-            half_widths = clearance[row, col]
-            self._sims[path] = (make_f110_env(track, self.cfg.steer_delay_steps), centerline, cum_len, wall_map,
-                                half_widths)
+            clearance = distance_transform_edt(~blocked) * resolution
+            col = np.clip(((centerline[:, 0] - origin[0]) / resolution).astype(int), 0, clearance.shape[1] - 1)
+            row = np.clip(((centerline[:, 1] - origin[1]) / resolution).astype(int), 0, clearance.shape[0] - 1)
+            self._sims[path] = MapData(make_f110_env(track, self.cfg.steer_delay_steps), track, centerline, cum_len,
+                                       blocked, resolution, origin, clearance[row, col], island_pixel(blocked))
         return self._sims[path]
+
+
+@dataclass
+class MapData:
+    """One map, loaded once: its simulator and what reset/step need about it."""
+    env: object                  # f1tenth_gym F110Env for this map
+    track: object                # the empty Track (restored when an episode has no boxes)
+    centerline: np.ndarray       # (N, 2) m, nominal direction
+    cum_len: np.ndarray          # (N + 1,) m along the centerline, last = lap length
+    blocked: np.ndarray          # bool grid of the empty map, row 0 = bottom
+    resolution: float
+    origin: tuple
+    half_widths: np.ndarray      # (N,) m, wall clearance at each centerline point
+    island: tuple                # (row, col) of a pixel of the island, for the passability check
+    boxes_drawn: bool = False    # the simulator currently has boxes drawn in
 
 
 def car_outline(spacing=0.01):
