@@ -45,6 +45,7 @@ class ObstacleConfig:
     clear_ahead: float = 3.0       # m in front of the start kept free
     clear_behind: float = 1.0      # m behind the start kept free
     tries: int = 20
+    left_share: float = None       # share of (non-partner) boxes on the LEFT of the driving direction; None = anywhere
 
 
 def place_boxes(rng, cfg, centerline, cum_len, half_widths, s0, reverse, blocked, resolution, origin, island):
@@ -80,6 +81,11 @@ def place_boxes(rng, cfg, centerline, cum_len, half_widths, s0, reverse, blocked
             if kind == 'partner':          # other side of the track from the previous box
                 side = -side
                 lateral = side * rng.uniform(0.2, 1.0) * hw
+            elif cfg.left_share is not None:
+                # left of the driving direction is +left when driving with the centerline, -left when reversed
+                on_left = rng.random() < cfg.left_share
+                lateral = (1.0 if on_left else -1.0) * direction * rng.uniform(0.0, 1.0) * hw
+                side = np.sign(lateral) or 1.0
             else:
                 lateral = rng.uniform(-hw, hw)
                 side = np.sign(lateral) or 1.0

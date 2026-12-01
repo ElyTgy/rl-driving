@@ -60,6 +60,7 @@ MAPS = 'mix'         # set from --maps in main
 RANDOM_START = False # set from --random-start in main
 LIDAR_NOISE = False  # set from --lidar-noise in main
 CCW_ONLY = False     # set from --ccw-only in main
+LEFT_SHARE = None    # set from --left-share in main
 MAP_SETS = {'mix': default_train_maps, 'real': real_track_maps}
 
 
@@ -78,6 +79,8 @@ def env_config(delay):
         cfg.start_on_straights, cfg.start_window = True, 0.5
         cfg.start_lateral, cfg.start_heading = 0.15, np.radians(20)
         cfg.start_stopped_prob, cfg.start_speed = 0.3, (0.3, 1.0)
+    if LEFT_SHARE is not None:
+        cfg.obstacles = dataclasses.replace(cfg.obstacles, left_share=LEFT_SHARE)
     if CCW_ONLY:
         cfg.reverse_prob = 0.0
     if LIDAR_NOISE:
@@ -153,6 +156,8 @@ def main():
     parser.add_argument('--random-start', action='store_true',
                         help='start as on the car: middle of a straight, up to 0.15 m off the centerline, +-20 deg, '
                         'standstill or moving')
+    parser.add_argument('--left-share', type=float,
+                        help='share of boxes placed on the left of the driving direction (default: anywhere across the track)')
     parser.add_argument('--ccw-only', action='store_true',
                         help='only drive counterclockwise (the direction the car runs); default: half the episodes clockwise')
     parser.add_argument('--lidar-noise', action='store_true',
@@ -189,8 +194,8 @@ def main():
         sys.exit(f'{out_dir} exists; pick another --name')
     os.makedirs(out_dir)
     torch.set_num_threads(2)
-    global STEER_DELAYS, MAX_SPEED, MAPS, RANDOM_START, LIDAR_NOISE, CCW_ONLY
-    CCW_ONLY = args.ccw_only
+    global STEER_DELAYS, MAX_SPEED, MAPS, RANDOM_START, LIDAR_NOISE, CCW_ONLY, LEFT_SHARE
+    CCW_ONLY, LEFT_SHARE = args.ccw_only, args.left_share
     MAX_SPEED, MAPS, RANDOM_START, LIDAR_NOISE = args.max_speed, args.maps, args.random_start, args.lidar_noise
     STEER_DELAYS = [int(d) for d in args.steer_delay.split(',')]
     with open(os.path.join(out_dir, 'config.json'), 'w') as f:
