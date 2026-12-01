@@ -1,0 +1,22 @@
+# Packages the RL code needs in the sim venv (~/sim_ws/.venv, Python 3.10), on top of f1tenth_gym.
+# Installed 2026-12-01 with:
+#
+#   ~/sim_ws/.venv/bin/pip install --extra-index-url https://download.pytorch.org/whl/cpu \
+#       -r rl/requirements-sim.txt
+#
+# The pins at the bottom are packages that were ALREADY installed. They are pinned so that pip refuses
+# to change them rather than silently upgrading: numba needs this numpy, f1tenth_gym needs this
+# gymnasium, and ROS 2 Humble's colcon needs setuptools 59.6 (which is why torch is 2.9.1:
+# torch >= 2.14 requires setuptools >= 77).
+
+# --- added for RL ---
+torch==2.9.1+cpu            # CPU-only build (~200 MB); the VM has no GPU and the MLP is tiny
+stable-baselines3==2.9.2    # PPO; works with gymnasium 0.29.1
+matplotlib==3.10.9          # the system matplotlib 3.5.1 is built for numpy 1.x and fails to import here
+
+# --- already installed; pinned so pip never changes them ---
+numpy==2.2.6
+numba==0.67.0
+gymnasium==0.29.1
+scipy==1.15.3
+setuptools==59.6.0

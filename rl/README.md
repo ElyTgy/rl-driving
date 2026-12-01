@@ -7,4 +7,8 @@ preprocessing, car signal conversions, the numpy policy) is in `src/rl_driving/`
 Run these with the **sim venv** (`~/sim_ws/.venv/bin/python`), which has `f1tenth_gym`. The project
 `.venv` is for BC training.
 
+The sim venv also needs CPU torch and stable-baselines3. `requirements-sim.txt` lists the exact
+versions and the install command. A matplotlib warning about `Axes3D` is harmless: the system's old
+`mpl_toolkits` is visible next to the venv's matplotlib, so only 3D plots are unavailable.
+
 Nothing here yet; this is built step by step (env, reward, tracks, obstacles, evaluation, PPO).
