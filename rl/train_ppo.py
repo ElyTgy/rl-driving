@@ -1,0 +1,168 @@
+"""Fine-tune the BC policy with PPO in the simulator (plan step 9).
+
+What happens:
+    1. N_ENVS copies of DriveEnv run in parallel processes (each with its own random maps, directions,
+       starts and obstacles). PPO collects n_steps from each, then updates the networks, and repeats.
+    2. Start: the actor is bc_v2 (rl_driving.rl.policy.load_bc), the critic predicts 0 everywhere.
+    3. Critic warm-up (--warmup steps): the actor (and its noise level) is frozen and only the critic
+       learns. Why: PPO judges each action by comparing what happened with what the critic expected
+       (the "advantage"). A critic that still says 0 everywhere gives nonsense advantages, and the first
+       updates would push bc_v2's driving in random directions.
+    4. PPO (--steps more): actor and critic both learn, with small careful updates so bc_v2's skill is
+       kept: small learning rate, clip range 0.1 (each update may change an action's probability by at
+       most ~10%), and an update stops early if the policy moves too far (target_kl).
+    5. Every --save-every steps and at the end: the SB3 model (.zip, to continue training) and the actor
+       exported as .npz (the format eval_policy.py and the ROS node use). At the end, rl/eval_policy.py
+       runs on the final policy unless --no-eval.
+
+Output: checkpoints/rl/<name>/ with config.json, progress.csv (SB3 training log plus our episode stats),
+model_<steps>.zip, policy_<steps>.npz, policy_final.npz, eval.json.
+
+Reading the log (progress.csv / printed tables), per update:
+    episode/crash, episode/stuck, episode/laps   share of finished episodes that crashed / got stuck, laps per episode
+    rollout/ep_rew_mean                          mean episode return
+    train/explained_variance                     how well the critic predicts returns (1 = perfectly, 0 = no better
+                                                 than a constant); should rise during warm-up
+    train/approx_kl, train/clip_fraction         how much an update changed the policy; small is careful
+    train/std                                    exploration noise (starts at 0.22)
+
+Usage (from the repo root, sim venv):
+    nice ~/sim_ws/.venv/bin/python rl/train_ppo.py --name first_run [--steps 200000 --warmup 50000 --n-envs 8]
+"""
+import argparse
+import dataclasses
+import json
+import os
+import subprocess
+import sys
+import time
+
+import numpy as np
+import torch
+
+REPO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(REPO_DIR, 'src'))
+from stable_baselines3 import PPO  # noqa: E402
+from stable_baselines3.common.callbacks import BaseCallback  # noqa: E402
+from stable_baselines3.common.logger import configure  # noqa: E402
+from stable_baselines3.common.vec_env import SubprocVecEnv, VecMonitor  # noqa: E402
+
+from rl_driving.rl.env import DriveConfig, DriveEnv  # noqa: E402
+from rl_driving.rl.policy import export_numpy, load_bc, policy_kwargs  # noqa: E402
+
+
+def make_env():
+    return DriveEnv(DriveConfig())
+
+
+def actor_parameters(policy):
+    return (list(policy.mlp_extractor.policy_net.parameters()) + list(policy.action_net.parameters())
+            + [policy.log_std])
+
+
+def set_actor_frozen(policy, frozen):
+    for p in actor_parameters(policy):
+        p.requires_grad_(not frozen)
+
+
+class EpisodeStats(BaseCallback):
+    """Logs how finished episodes ended (crash / stuck / time limit), their laps and AEB use, and saves
+    the model and the exported actor every `save_every` steps."""
+
+    def __init__(self, out_dir, save_every):
+        super().__init__()
+        self.out_dir, self.save_every, self.next_save = out_dir, save_every, save_every
+        self.ends, self.laps, self.aeb = [], [], []
+        self.aeb_steps = np.zeros(3)
+
+    def _on_step(self):
+        for done, info in zip(self.locals['dones'], self.locals['infos']):
+            self.aeb_steps[info['aeb_stage']] += 1
+            if done:
+                self.ends.append('crash' if info['crashed'] else 'stuck' if info['stuck'] else 'time')
+                self.laps.append(info['laps'])
+        if self.num_timesteps >= self.next_save:
+            save(self.model, self.out_dir, str(self.num_timesteps))
+            self.next_save += self.save_every
+        return True
+
+    def _on_rollout_end(self):
+        if self.ends:
+            ends = np.array(self.ends)
+            self.logger.record('episode/count', len(ends))
+            self.logger.record('episode/crash', float(np.mean(ends == 'crash')))
+            self.logger.record('episode/stuck', float(np.mean(ends == 'stuck')))
+            self.logger.record('episode/time_limit', float(np.mean(ends == 'time')))
+            self.logger.record('episode/laps', float(np.mean(self.laps)))
+        total = self.aeb_steps.sum()
+        if total:
+            self.logger.record('episode/aeb1_steps', self.aeb_steps[1] / total)
+            self.logger.record('episode/aeb2_steps', self.aeb_steps[2] / total)
+        self.logger.record('train/actor_frozen', int(not self.model.policy.action_net.weight.requires_grad))
+        self.ends, self.laps, self.aeb_steps = [], [], np.zeros(3)
+
+
+def save(model, out_dir, tag):
+    model.save(os.path.join(out_dir, f'model_{tag}.zip'))
+    export_numpy(model.policy).save(os.path.join(out_dir, f'policy_{tag}.npz'))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--name', required=True, help='run name: output goes to checkpoints/rl/<name>/')
+    parser.add_argument('--bc', default=os.path.join(REPO_DIR, 'checkpoints', 'bc_v2.npz'))
+    parser.add_argument('--steps', type=int, default=200_000, help='PPO steps after the warm-up')
+    parser.add_argument('--warmup', type=int, default=50_000, help='critic-only steps at the start (actor frozen)')
+    parser.add_argument('--n-envs', type=int, default=8)
+    parser.add_argument('--n-steps', type=int, default=512, help='steps per env per update (x n-envs = batch)')
+    parser.add_argument('--batch-size', type=int, default=1024, help='minibatch size')
+    parser.add_argument('--epochs', type=int, default=10, help='passes over each batch per update')
+    parser.add_argument('--lr', type=float, default=1e-4)
+    parser.add_argument('--clip', type=float, default=0.1)
+    parser.add_argument('--gamma', type=float, default=0.99, help='discount: 0.99 looks ~100 steps (~2.6 s) ahead')
+    parser.add_argument('--gae-lambda', type=float, default=0.95)
+    parser.add_argument('--target-kl', type=float, default=0.02)
+    parser.add_argument('--save-every', type=int, default=50_000)
+    parser.add_argument('--seed', type=int, default=0)
+    parser.add_argument('--no-eval', action='store_true', help='skip rl/eval_policy.py at the end')
+    args = parser.parse_args()
+
+    out_dir = os.path.join(REPO_DIR, 'checkpoints', 'rl', args.name)
+    if os.path.exists(out_dir):
+        sys.exit(f'{out_dir} exists; pick another --name')
+    os.makedirs(out_dir)
+    torch.set_num_threads(2)
+    with open(os.path.join(out_dir, 'config.json'), 'w') as f:
+        json.dump({'args': vars(args), 'env': dataclasses.asdict(DriveConfig())}, f, indent=1, default=str)
+
+    venv = VecMonitor(SubprocVecEnv([make_env] * args.n_envs))
+    venv.seed(args.seed)
+    model = PPO('MlpPolicy', venv, policy_kwargs=policy_kwargs(args.bc), learning_rate=args.lr,
+                n_steps=args.n_steps, batch_size=args.batch_size, n_epochs=args.epochs, gamma=args.gamma,
+                gae_lambda=args.gae_lambda, clip_range=args.clip, ent_coef=0.0, vf_coef=0.5, max_grad_norm=0.5,
+                target_kl=args.target_kl, seed=args.seed, device='cpu', verbose=0)
+    load_bc(model.policy, args.bc)
+    model.set_logger(configure(out_dir, ['stdout', 'csv']))
+    stats = EpisodeStats(out_dir, args.save_every)
+
+    t0 = time.perf_counter()
+    if args.warmup > 0:
+        print(f'--- critic warm-up: {args.warmup} steps, actor frozen ---')
+        set_actor_frozen(model.policy, True)
+        model.learn(args.warmup, callback=stats, reset_num_timesteps=True)
+        set_actor_frozen(model.policy, False)
+    print(f'--- PPO: {args.steps} steps ---')
+    model.learn(args.steps, callback=stats, reset_num_timesteps=args.warmup <= 0)
+    minutes = (time.perf_counter() - t0) / 60
+    save(model, out_dir, 'final')
+    venv.close()
+    print(f'trained {model.num_timesteps} steps in {minutes:.1f} min ({model.num_timesteps / minutes / 60:.0f} steps/s)')
+
+    if not args.no_eval:
+        subprocess.run([sys.executable, '-W', 'ignore', os.path.join(REPO_DIR, 'rl', 'eval_policy.py'),
+                        os.path.join(out_dir, 'policy_final.npz'), '--out', os.path.join(out_dir, 'eval.json')],
+                       check=True)
+
+
+if __name__ == '__main__':
+    main()
