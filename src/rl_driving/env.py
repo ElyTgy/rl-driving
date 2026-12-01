@@ -22,6 +22,8 @@ AEB:         the car's lidar emergency braking (rl_driving.aeb, a copy of the te
              (the user's choice: on the car someone has to pick it up).
 Obstacles:   each reset draws a random passable layout of boxes into the map (rl_driving.obstacles,
              DriveConfig.obstacles); the lidar sees them and hitting one is a crash. info['obstacles'].
+Lidar:       optional sensor errors (DriveConfig.lidar_noise, LidarNoise): noise, dropouts, calibration and
+             mount errors, false short readings; off by default.
 Reward:      rl_driving.reward.compute_reward (progress, crash/stuck, AEB, centring, steering changes);
              its terms are in info['reward_terms'].
 
@@ -78,6 +80,31 @@ def default_train_maps():
     return maps
 
 
+@dataclass
+class LidarNoise:
+    """Ways the car's lidar differs from the sim's perfect one. Every range/number is drawn once per episode; the
+    defaults (all zero) leave the scan untouched. Measured on the recorded MS5 runs (2026-12-01): a bin changes
+    3.4x more between consecutive real scans than in the sim, and 11% of real scans have beams < 0.3 m, mostly on
+    the left (+45 to +135 deg), which the sim never produces. Most of the real scan-to-scan change is in bins
+    beyond ~4 m, which jump or flip to "no return"; close bins change by ~1 cm."""
+    noise_std: tuple = (0.0, 0.0)    # m, Gaussian noise on every beam of every scan
+    dropout: tuple = (0.0, 0.0)      # share of beams per scan that read "no return" (65.533, as the real lidar)
+    far_dropout: tuple = (0.0, 0.0)  # extra dropout chance for beams beyond far_range: real long-range bins flicker
+    far_range: tuple = (3.0, 8.0)    # m                                 between a reading and "no return"
+    scale: float = 0.0               # +- range calibration error (fraction)
+    shift_beams: int = 0             # +- mount angle error, in beams (0.25 deg each)
+    ghost_prob: tuple = (0.0, 0.0)   # chance per scan of a cluster of short false readings on a side...
+    ghost_ranges: tuple = (0.05, 0.4)  # ...m, at these ranges, 1-15 beams wide, more than 40 deg off straight ahead.
+                                       # Only in the policy's input, not the AEB's: they may not exist on the car.
+
+    def enabled(self):
+        return any(v != 0 and v != (0.0, 0.0) for v in (self.noise_std, self.dropout, self.far_dropout, self.scale,
+                                                         self.shift_beams, self.ghost_prob))
+
+
+NO_RETURN = 65.533     # what the real lidar reports for a beam with no return
+
+
 def real_track_maps():
     """Only the real track (the map of the user's physical track)."""
     return [(os.path.join(MAPS_DIR, 'real_track.yaml'), 1.0)]
@@ -98,6 +125,7 @@ class DriveConfig:
     reward: RewardWeights = field(default_factory=RewardWeights)
     obstacles: ObstacleConfig = field(default_factory=ObstacleConfig)
     max_speed: float = None          # m/s cap on the commanded speed, like the ROS node's max_speed (None = no cap)
+    lidar_noise: LidarNoise = field(default_factory=LidarNoise)
 
 
 class DriveEnv(gym.Env):
@@ -184,8 +212,9 @@ class DriveEnv(gym.Env):
         self.sim.reset(options={'states': np.array([[x, y, 0.0, v0, yaw, 0.0, 0.0]])})
 
         obs, *_ = self.sim.step(np.array([[0.0, v0]]))      # settle step (the reset scan is all zeros), holding v0
-        self.scan, self.speed, self.yaw_rate = self._unpack(obs)
-        self.prev_scan = self.scan
+        self._draw_lidar_noise()
+        self._read(obs)
+        self.prev_obs_scan = self.obs_scan
         self.s = self._frenet()[0]
         self.steps = 0
         self.progress = 0.0                                    # metres along the lap, driving direction
@@ -206,8 +235,8 @@ class DriveEnv(gym.Env):
             speed = min(speed, self.cfg.max_speed)
         sent_steer, sent_speed = apply_aeb(aeb_stage, steer, speed)
         obs, _, _, _, _ = self.sim.step(np.array([[sent_steer, sent_speed]]))
-        self.prev_scan = self.scan
-        self.scan, self.speed, self.yaw_rate = self._unpack(obs)
+        self.prev_obs_scan = self.obs_scan
+        self._read(obs)
         self.steps += 1
 
         s_new = self._frenet()[0]
@@ -232,7 +261,7 @@ class DriveEnv(gym.Env):
         steer_change = 0.0 if self.prev_steer_action is None else abs(float(action[0]) - self.prev_steer_action)
         self.prev_steer_action = float(action[0])
         # Clearance: lidar range minus the lidar-to-body distance per beam (the sim's own collision geometry).
-        clearance = float(np.min(self.scan - self.sim.sim.scan_cache[0].side_distances))
+        clearance = float(np.min(self.clean_scan - self.sim.sim.scan_cache[0].side_distances))
         info['clearance'], info['passed'] = clearance, n_passed
         reward, info['reward_terms'] = compute_reward(ds, crashed, stuck, aeb_stage, info['ey'], self._half_width(),
                                                       steer_change, clearance, n_passed, self.cfg.reward)
@@ -243,7 +272,39 @@ class DriveEnv(gym.Env):
     # ------------------------------------------------------------------ helpers
 
     def _observation(self):
-        return make_observation(self.scan, self.prev_scan, self.speed, self.yaw_rate)
+        return make_observation(self.obs_scan, self.prev_obs_scan, self.speed, self.yaw_rate)
+
+    def _read(self, obs):
+        """Sim output -> self.clean_scan (the sim's perfect scan: clearance), self.scan (with the lidar's errors:
+        what the AEB sees), self.obs_scan (plus false short readings: what the policy sees), speed and yaw rate."""
+        self.clean_scan, self.speed, self.yaw_rate = self._unpack(obs)
+        self.scan = self.obs_scan = self.clean_scan
+        n = self.noise
+        if n is None:
+            return
+        rng = self.np_random
+        scan = np.roll(self.clean_scan, n['shift']) * n['scale']
+        scan = scan + rng.normal(0.0, n['std'], scan.shape)
+        p_drop = np.where(self.clean_scan > n['far_range'], n['dropout'] + n['far_dropout'], n['dropout'])
+        scan[rng.random(scan.shape) < p_drop] = NO_RETURN
+        self.scan = scan.astype(np.float32)
+        self.obs_scan = self.scan
+        if rng.random() < n['ghost']:
+            width = int(rng.integers(1, 16))
+            side = 1 if rng.random() < 0.5 else -1                    # left half or right half of the scan
+            centre = len(scan) // 2 + side * int(rng.integers(160, len(scan) // 2 - width))   # > 40 deg off ahead
+            ghost = self.scan.copy()
+            ghost[centre:centre + width] = rng.uniform(*self.cfg.lidar_noise.ghost_ranges, width)
+            self.obs_scan = ghost
+
+    def _draw_lidar_noise(self):
+        """This episode's lidar errors (DriveConfig.lidar_noise), or None when it is off."""
+        c, rng = self.cfg.lidar_noise, self.np_random
+        self.noise = None if not c.enabled() else {
+            'std': rng.uniform(*c.noise_std), 'dropout': rng.uniform(*c.dropout),
+            'far_dropout': rng.uniform(*c.far_dropout), 'far_range': rng.uniform(*c.far_range),
+            'scale': 1.0 + rng.uniform(-c.scale, c.scale), 'shift': int(rng.integers(-c.shift_beams, c.shift_beams + 1)),
+            'ghost': rng.uniform(*c.ghost_prob)}
 
     @staticmethod
     def _unpack(obs):

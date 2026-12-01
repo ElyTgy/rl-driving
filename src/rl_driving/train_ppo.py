@@ -47,7 +47,7 @@ from stable_baselines3.common.callbacks import BaseCallback  # noqa: E402
 from stable_baselines3.common.logger import configure  # noqa: E402
 from stable_baselines3.common.vec_env import VecMonitor  # noqa: E402
 
-from rl_driving.env import DriveConfig, DriveEnv, default_train_maps, real_track_maps  # noqa: E402
+from rl_driving.env import DriveConfig, DriveEnv, LidarNoise, default_train_maps, real_track_maps  # noqa: E402
 from rl_driving.policy import export_numpy, load_bc, policy_kwargs  # noqa: E402
 from rl_driving.vec_env import BatchedSubprocVecEnv  # noqa: E402
 
@@ -56,6 +56,7 @@ STEER_DELAYS = [0]   # set from --steer-delay in main (module level so the worke
 MAX_SPEED = None     # set from --max-speed in main
 MAPS = 'mix'         # set from --maps in main
 RANDOM_START = False # set from --random-start in main
+LIDAR_NOISE = False  # set from --lidar-noise in main
 MAP_SETS = {'mix': default_train_maps, 'real': real_track_maps}
 
 
@@ -73,6 +74,10 @@ def env_config(delay):
         # moving at 0.3-1.0 m/s.
         cfg.start_lateral, cfg.start_heading = 0.4, 0.6
         cfg.start_stopped_prob, cfg.start_speed = 0.3, (0.3, 1.0)
+    if LIDAR_NOISE:
+        cfg.lidar_noise = LidarNoise(noise_std=(0.005, 0.04), dropout=(0.0, 0.03), far_dropout=(0.3, 0.9),
+                                     far_range=(3.0, 8.0), scale=0.02, shift_beams=2,
+                                     ghost_prob=(0.0, 0.15))
     return cfg
 
 
@@ -137,6 +142,9 @@ def main():
                         help='mix: real track 30%%, its variants 40%%, random tracks 30%%; real: only the real track')
     parser.add_argument('--random-start', action='store_true',
                         help='random start: up to 0.4 m off the centerline, 0.6 rad off its direction, standstill or moving')
+    parser.add_argument('--lidar-noise', action='store_true',
+                        help='lidar errors: noise 0.5-4 cm, dropouts 0-3%% (30-90%% beyond 3-8 m), scale +-2%%, '
+                        'mount +-0.5 deg, false short readings')
     parser.add_argument('--max-speed', type=float, help='cap the commanded speed (m/s) like the car node\'s max_speed')
     parser.add_argument('--steer-delay', default='0', help='steering delay in env steps (26 ms each); a comma list '
                         '(e.g. 0,2,4) gives each env one of them at random')
@@ -162,8 +170,8 @@ def main():
         sys.exit(f'{out_dir} exists; pick another --name')
     os.makedirs(out_dir)
     torch.set_num_threads(2)
-    global STEER_DELAYS, MAX_SPEED, MAPS, RANDOM_START
-    MAX_SPEED, MAPS, RANDOM_START = args.max_speed, args.maps, args.random_start
+    global STEER_DELAYS, MAX_SPEED, MAPS, RANDOM_START, LIDAR_NOISE
+    MAX_SPEED, MAPS, RANDOM_START, LIDAR_NOISE = args.max_speed, args.maps, args.random_start, args.lidar_noise
     STEER_DELAYS = [int(d) for d in args.steer_delay.split(',')]
     with open(os.path.join(out_dir, 'config.json'), 'w') as f:
         json.dump({'args': vars(args), 'env': dataclasses.asdict(env_config(STEER_DELAYS[0]))}, f,
