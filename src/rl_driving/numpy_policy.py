@@ -1,12 +1,12 @@
 """The trained BC MLP, run with numpy only (no torch).
 
 Why this exists: the ROS 2 Python on this machine (sim_ws/.venv) and, later, the Jetson do not
-have torch. The network is small (two tanh layers and a linear head, see bc.SteeringMLP), so its
+have torch. The network is small (two tanh layers and a linear head, see bc.model.SteeringMLP), so its
 forward pass is just three matrix multiplies, which numpy does easily.
 
 Workflow:
-    1. Train with torch (scripts/train_bc.py) -> checkpoints/bc_v1.pt
-    2. Export the weights (scripts/export_policy.py) -> checkpoints/bc_v1.npz
+    1. Train with torch (bc/train_bc.py) -> checkpoints/bc_v1.pt
+    2. Export the weights (bc/export_policy.py) -> checkpoints/bc_v1.npz
     3. Anywhere without torch: policy = NumpyPolicy.load('checkpoints/bc_v1.npz')
 
 The .npz stores, for each Linear layer i (0, 1, ..., last = head):

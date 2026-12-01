@@ -1,6 +1,6 @@
 """Cleaning one recorded run: load it, calibrate the sensors, decide which rows are usable.
 
-Used by scripts/build_dataset.py (and can be used by scripts/view_run.py), so every tool drops
+Used by bc/build_dataset.py (and can be used by bc/view_run.py), so every tool drops
 exactly the same rows. Column meanings are in docs.md.
 
 Pipeline for one run (see `clean_run`):
@@ -13,7 +13,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .car_signals import speed_from_car_odom, yaw_rate_from_car_imu
+from ..car_signals import speed_from_car_odom, yaw_rate_from_car_imu
 
 # A row is "stopped" below this speed. Stopped rows are near-duplicate scans where the expert isn't driving.
 STOP_SPEED_MPS = 0.1

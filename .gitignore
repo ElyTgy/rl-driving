@@ -42,3 +42,7 @@ dist/
 .idea/
 *.swp
 .DS_Store
+
+# --- colcon build outputs (only build/ is listed above) ---
+install/
+log/

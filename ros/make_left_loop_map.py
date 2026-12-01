@@ -16,7 +16,7 @@ How the track is built:
 Output (same format as the maps in f1tenth_gym_ros/maps): ros/maps/left_loop.png + left_loop.yaml.
 The script also prints a start pose for the sim config.
 
-Usage (from the repo root): .venv/bin/python scripts/make_left_loop_map.py
+Usage (from the repo root): .venv/bin/python ros/make_left_loop_map.py
 """
 import os
 

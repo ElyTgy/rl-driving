@@ -20,14 +20,14 @@ speed, yaw rate ────────┘
 | `sim_left_loop.yaml` | sim config: `maps/left_loop`, a generated track with only left turns (5 corners of different angles, 1.8 m wide, 58 m lap) |
 | `sim_ims.yaml` | sim config: IMS_map, a large oval (left turns only, gentle corners, ~5 min per lap) |
 | `sim_levine.yaml` | sim config: levine corridor loop (harder: 90° corners, side openings, right turns) |
-| `maps/left_loop.png/.yaml` | made by `scripts/make_left_loop_map.py` (edit the polygon there to make other left-turn tracks) |
+| `maps/left_loop.png/.yaml` | made by `ros/make_left_loop_map.py` (edit the polygon there to make other left-turn tracks) |
 
 The node loads `checkpoints/bc_v1.npz`, a numpy copy of the trained model. The ROS Python has no
 torch, so the weights are exported once from the `.pt` in the project venv:
 
 ```bash
 cd ~/sim_ws/src/rl-driving
-.venv/bin/python scripts/export_policy.py      # checkpoints/bc_v1.pt -> bc_v1.npz, checks numpy == torch
+.venv/bin/python bc/export_policy.py      # checkpoints/bc_v1.pt -> bc_v1.npz, checks numpy == torch
 ```
 
 Re-run this after every retraining.
@@ -162,7 +162,7 @@ stop_node ──────/stop───────────────�
   apart (the real lidar's rate), and the timer keeps "previous scan" meaning the same thing.
 - **Sim vs car sensors.** Sim odometry has standard signs and rad/s. On the real car odometry
   `linear.x` is sign-flipped and the IMU yaw rate is in deg/s (see CLAUDE.md). `mode:=car` converts
-  both with `rl_driving/car_signals.py`, the same functions `cleaning.py` used to build the
+  both with `rl_driving/car_signals.py`, the same functions `bc/cleaning.py` used to build the
   training data.
 - The node runs with the ROS Python (`~/sim_ws/.venv`, Python 3.10) and imports `rl_driving` from
   this repo's `src/` folder; only numpy is needed.

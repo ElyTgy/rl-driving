@@ -5,7 +5,7 @@ Predictions and labels are normalised actions: column 0 steering (rad / STEER_MA
 """
 import numpy as np
 
-from .preprocess import SPEED_MAX, SPEED_MIN, STEER_MAX
+from ..preprocess import SPEED_MAX, SPEED_MIN, STEER_MAX
 
 # One action unit in physical units: steering in rad, speed in m/s.
 STEER_UNIT = STEER_MAX

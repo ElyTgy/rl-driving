@@ -1,26 +1,26 @@
-"""Build the BC training datasets from the recorded runs (script version of notebooks/data-cleaning.ipynb).
+"""Build the BC training datasets from the recorded runs (script version of bc/data-cleaning.ipynb).
 
 Data: the MS5 gap_follow runs of 2026-11-24 (obstacles, speed 1.0-1.8 m/s). The bc_v1 version of this
 script, on the 2026-11-06 wall_follow runs, is in git history.
 
 Steps:
-  1. Clean every run in RUNS (src/rl_driving/cleaning.py): drop rows with missing data, while the safety
+  1. Clean every run in RUNS (src/rl_driving/bc/cleaning.py): drop rows with missing data, while the safety
      system has the car stopped, while stopped, after the run's cut time, or without a valid previous scan.
   2. Turn the kept rows into network inputs X and labels y = [steer, speed] (src/rl_driving/preprocess.py).
   3. Make the blocked k-fold split (time chunks shuffled into folds, with a gap around val chunks) and
-     save it to processed/bc_v<version>_folds.npz (what scripts/train_bc.py trains on).
+     save it to processed/bc_v<version>_folds.npz (what bc/train_bc.py trains on).
   4. Print a summary, and optionally save check plots.
 
 Usage (from the repo root):
-    .venv/bin/python scripts/build_dataset.py
-    .venv/bin/python scripts/build_dataset.py --plots processed/plots # also save check plots as PNGs
+    .venv/bin/python bc/build_dataset.py
+    .venv/bin/python bc/build_dataset.py --plots processed/plots # also save check plots as PNGs
 """
 import argparse
 import os
 
 import numpy as np
 
-from rl_driving.cleaning import RunConfig, clean_run, describe_dropped_rows
+from rl_driving.bc.cleaning import RunConfig, clean_run, describe_dropped_rows
 from rl_driving.preprocess import (N_BINS, OBS_DIM, PREPROC_VERSION, make_observation, speed_to_action,
                                    steer_to_action)
 
@@ -134,7 +134,7 @@ def build_kfold_split(dataset_by_run, cleaned_by_run, run_ids):
     for k in range(NUM_FOLDS):
         train_masks[k], val_masks[k] = fold_train_val_masks(fold, run_index, time_s, k)
 
-    # Key names match what scripts/train_bc.py reads.
+    # Key names match what bc/train_bc.py reads.
     return {
         'X': features, 'y': labels, 'drift': drift, 't': time_s, 'run': run_index,
         'chunk': chunk_id, 'fold': fold, 'train_masks': train_masks, 'val_masks': val_masks,

@@ -1,10 +1,10 @@
 """Interactive viewer for one recorded run: what the BC model sees, row by row.
 
 Usage (from the repo root):
-    .venv/bin/python scripts/view_run.py 20261106_094614          # by run id
-    .venv/bin/python scripts/view_run.py half-run                  # or any unique part of the folder name
-    .venv/bin/python scripts/view_run.py 094720 --kept-only        # slider steps only over training rows
-    .venv/bin/python scripts/view_run.py 095949 --cut 40           # override the tail cut (s)
+    .venv/bin/python bc/view_run.py 20261106_094614          # by run id
+    .venv/bin/python bc/view_run.py half-run                  # or any unique part of the folder name
+    .venv/bin/python bc/view_run.py 094720 --kept-only        # slider steps only over training rows
+    .venv/bin/python bc/view_run.py 095949 --cut 40           # override the tail cut (s)
 
 Window:
   left:   top-down lidar view in the car frame (forward = up, left = left).
@@ -16,7 +16,7 @@ Window:
   bottom: slider (moves every panel), Play/Pause button.
 Keys: left/right = 1 row, up/down = 10 rows, space = play/pause.
 
-The drop rules below repeat the ones in notebooks/data-cleaning.ipynb (make_masks). Keep them in sync,
+The drop rules below repeat the ones in bc/data-cleaning.ipynb (make_masks). Keep them in sync,
 or better, move the notebook's cleaning functions into src/rl_driving and import them here.
 """
 import argparse

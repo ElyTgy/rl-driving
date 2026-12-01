@@ -1,16 +1,16 @@
-"""Train the BC MLP: steering and speed (the v1 steering-only version is notebooks/02_train_bc.ipynb).
+"""Train the BC MLP: steering and speed (the v1 steering-only version is bc/02_train_bc.ipynb).
 
 Steps:
-  1. Load the k-fold dataset made by scripts/build_dataset.py (processed/bc_v<version>_folds.npz).
+  1. Load the k-fold dataset made by bc/build_dataset.py (processed/bc_v<version>_folds.npz).
   2. K-fold: per fold, train the MLP with early stopping on the val rows, and score it next to
      three baselines (linear = ridge regression, mean, zero). Print mean ± std over the folds.
   3. Train the final model on all rows for the median best epoch of the folds (+1), and save it with
      the settings and k-fold scores to checkpoints/bc_v<version>.pt, plus a JSON of the results.
 
 Usage (from the repo root; the whole run takes ~15 min on this 2-core machine):
-    nice .venv/bin/python scripts/train_bc.py
-    nice .venv/bin/python scripts/train_bc.py --plots checkpoints/plots   # also save plots as PNGs
-    nice .venv/bin/python scripts/train_bc.py --final-epochs 120          # skip k-fold, final model only
+    nice .venv/bin/python bc/train_bc.py
+    nice .venv/bin/python bc/train_bc.py --plots checkpoints/plots   # also save plots as PNGs
+    nice .venv/bin/python bc/train_bc.py --final-epochs 120          # skip k-fold, final model only
 """
 import argparse
 import json
@@ -19,8 +19,8 @@ import os
 import numpy as np
 import torch
 
-from rl_driving.bc import predict, save_model, train_bc
-from rl_driving.evaluate import fit_ridge, metrics
+from rl_driving.bc.model import predict, save_model, train_bc
+from rl_driving.bc.evaluate import fit_ridge, metrics
 from rl_driving.preprocess import PREPROC_VERSION, STEER_MAX, action_to_speed
 
 REPO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

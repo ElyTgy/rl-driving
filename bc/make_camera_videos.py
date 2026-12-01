@@ -1,4 +1,4 @@
-"""Usage: python3 scripts/make_camera_videos.py raw-data
+"""Usage: python3 bc/make_camera_videos.py raw-data
 
 Build color.mp4 and depth.mp4 inside each run's camera/ folder.
 

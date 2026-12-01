@@ -5,8 +5,8 @@ After exporting, the script runs both versions on the training observations and 
 they agree, so a wrong layer order or a missing transpose cannot slip through.
 
 Usage (from the repo root, in the project venv):
-    .venv/bin/python scripts/export_policy.py                          # checkpoints/bc_v2.pt -> .npz
-    .venv/bin/python scripts/export_policy.py --checkpoint path/to/model.pt
+    .venv/bin/python bc/export_policy.py                          # checkpoints/bc_v2.pt -> .npz
+    .venv/bin/python bc/export_policy.py --checkpoint path/to/model.pt
 """
 import argparse
 import os
@@ -15,7 +15,7 @@ import numpy as np
 import torch
 from torch import nn
 
-from rl_driving.bc import load_model, predict
+from rl_driving.bc.model import load_model, predict
 from rl_driving.numpy_policy import NumpyPolicy
 from rl_driving.preprocess import PREPROC_VERSION
 
