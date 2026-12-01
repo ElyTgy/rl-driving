@@ -18,6 +18,8 @@ Why these sizes (the user's priorities: no crashes > complete laps > stay centra
       metre on the inside of a turn counted up to ~1.5x at the real track's ends: the policy learned to hug
       the inside (left, counterclockwise) wall and then drove into boxes on that side.
     - PASS = 1 (~25 steps of progress) makes "get past the box" an explicit goal instead of a side effect.
+      PASS_LEFT can make boxes on the left worth more: on the car the policy drove into left boxes
+      (2026-12-01), so training can weight them up (train_ppo.py --left-bonus).
     - CRASH = 20 > STUCK = 10. Head-on crashes can't happen on the car (the AEB stops it first), but
       clipping a box with the side or rear while swerving can: the AEB only sees +-135 deg ahead and its side
       thresholds are small. With equal penalties (first runs) the policy traded AEB stops for clipping.
@@ -41,6 +43,7 @@ class RewardWeights:
     crash: float = 20.0
     stuck: float = 10.0
     passed: float = 1.0
+    passed_left: float = 1.0       # bonus for a box on the left of the driving direction (default: same)
     aeb_stage_1: float = 0.02
     aeb_stage_2: float = 0.1
     clearance: float = 0.02
@@ -50,13 +53,14 @@ class RewardWeights:
 
 
 def compute_reward(ds, crashed, stuck, aeb_stage, ey, half_width, steer_change, clearance, n_passed,
-                   w=RewardWeights()):
+                   w=RewardWeights(), n_passed_left=0):
     """Reward for one step and its terms (dict, for logging). ds in m (driving direction), aeb_stage 0/1/2,
     ey and half_width in m, steer_change = |steering action - previous one|, clearance = m from the car's
-    body to the nearest lidar hit, n_passed = obstacles passed this step."""
+    body to the nearest lidar hit, n_passed = obstacles passed this step, n_passed_left = how many of them were
+    on the left of the driving direction (they earn passed_left instead of passed)."""
     terms = {
         'progress': float(ds),
-        'passed': w.passed * n_passed,
+        'passed': w.passed * (n_passed - n_passed_left) + w.passed_left * n_passed_left,
         'fail': -w.crash if crashed else -w.stuck if stuck else 0.0,
         'aeb': -(w.aeb_stage_2 if aeb_stage == 2 else w.aeb_stage_1 if aeb_stage == 1 else 0.0),
         'clearance': -w.clearance * max(0.0, 1.0 - max(clearance, 0.0) / w.clearance_dist),

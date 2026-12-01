@@ -214,8 +214,12 @@ class DriveEnv(gym.Env):
         # Where each box is along the lap, as distance ahead of the start in the driving direction: passing it
         # earns the PASS reward (and again one lap later).
         lap = cum_len[-1]
-        self.next_pass = np.array([((cum_len[int(np.argmin(np.hypot(*(centerline - b[:2]).T)))] - s0)
-                                    * (-1.0 if self.reverse else 1.0)) % lap for b in self.boxes])
+        nearest = [int(np.argmin(np.hypot(*(centerline - b[:2]).T))) for b in self.boxes]
+        self.next_pass = np.array([((cum_len[i] - s0) * (-1.0 if self.reverse else 1.0)) % lap for i in nearest])
+        # Which boxes are on the left of the driving direction (for the left-box bonus).
+        self.box_left = np.array([np.cross(centerline[(i + 1) % len(centerline)] - centerline[i],
+                                           np.asarray(b[:2]) - centerline[i]) * (-1.0 if self.reverse else 1.0) > 0
+                                  for i, b in zip(nearest, self.boxes)], dtype=bool)
 
         # Full state [x, y, steering, speed, yaw, yaw rate, slip], so the car can start already moving.
         self.sim.reset(options={'states': np.array([[x, y, 0.0, v0, yaw, 0.0, 0.0]])})
@@ -259,10 +263,10 @@ class DriveEnv(gym.Env):
         # centerline metres and so pays more per metre driven on the inside of a turn: that made the policy
         # hug the inside (left) wall and drive into boxes on that side (ppo_real1, sim and car, 2026-12-01).
         driven = float(np.dot(self.sim.sim.state.standard_state[0][:2] - pos_before, direction))
-        n_passed = 0
+        n_passed = n_passed_left = 0
         if len(self.next_pass):
             passed = self.progress >= self.next_pass
-            n_passed = int(passed.sum())
+            n_passed, n_passed_left = int(passed.sum()), int((passed & self.box_left).sum())
             self.next_pass[passed] += self.lap_length
 
         crashed = bool(obs['agent_0']['collision']) or self._body_hits_wall()
@@ -280,7 +284,8 @@ class DriveEnv(gym.Env):
         info['clearance'], info['passed'] = clearance, n_passed
         info['driven'] = driven
         reward, info['reward_terms'] = compute_reward(driven, crashed, stuck, aeb_stage, info['ey'], self._half_width(),
-                                                      steer_change, clearance, n_passed, self.cfg.reward)
+                                                      steer_change, clearance, n_passed, self.cfg.reward,
+                                                      n_passed_left)
         info['steer'], info['speed_cmd'] = steer, speed           # what the policy asked for
         info['aeb_stage'] = aeb_stage                              # 0 none, 1 slow (0.85 m/s), 2 stop
         return self._observation(), reward, terminated, truncated, info
